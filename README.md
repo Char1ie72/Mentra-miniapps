@@ -24,6 +24,9 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
 - **Fact Check Lens** — listens (only when started) to news or conversation and shows a balanced verdict card on the lens: claim, verdict (True to False, or Unverified opinion), why, and the other view. Uses your own free Gemini API key; no live browsing, so recent events may be unverified. Watch bezel pages cards.
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/fact-check/
 
+- **Wingman** — listens (only when started) to a conversation and shows natural lines you could say to join in — a question, an observation, light humour — plus one useful fact. Sits out private or sensitive conversations. Uses your own free Gemini API key; no transcript is stored. Watch bezel pages cards.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/wingman/
+
 Anyone with the URL can install these. No API keys or secrets are included.
 
 Published 17 December 2026.
