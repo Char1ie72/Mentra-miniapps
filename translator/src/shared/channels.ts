@@ -40,6 +40,11 @@ export interface AppState {
   onLens: boolean
   /** Final translations received this session. */
   translationCount: number
+  /** Events ignored because the speech was already in the target
+   *  language (or could not be proven otherwise). */
+  ignoredCount: number
+  /** Raw sourceLanguage value Mentra last reported (diagnostic). */
+  lastSourceSeen: string
   startedAt: number | null
   page: number
   pageCount: number

@@ -80,7 +80,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Translator</h1>
-      <p className="muted small">v1.0.0 · auto-detect · watch bezel paging</p>
+      <p className="muted small">v1.0.1 · auto-detect · watch bezel paging</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {listening && state.startedAt
@@ -128,6 +128,13 @@ export function App(): JSX.Element {
         here on your phone; temple taps may not be delivered by Mentra on
         the G1, so they are not relied on. (Double tap remains Mentra's
         screen-off gesture.)
+      </p>
+      <p className="muted small">
+        Ignored {state.ignoredCount} event{state.ignoredCount === 1 ? "" : "s"}{" "}
+        already in {languageName(state.targetLanguage)} this session
+        {state.lastSourceSeen
+          ? ` · Mentra last reported source "${state.lastSourceSeen}"`
+          : " · Mentra has not reported a source language yet"}
       </p>
       <p className="muted small">
         Last glasses input: {state.lastInput

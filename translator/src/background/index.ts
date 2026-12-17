@@ -88,6 +88,67 @@ function baseLanguage(code: string): string {
   return (code || "").toLowerCase().split(/[-_]/)[0]
 }
 
+/**
+ * Normalise whatever Mentra puts in sourceLanguage to a base code.
+ * The SDK types promise a BCP-47 string, but on-device English speech
+ * was still shown, so the runtime value evidently is not always "en-*":
+ * it may be empty, "auto", or a full language name ("English").
+ * Returns "" when the source is unknown/undetected.
+ */
+const LANGUAGE_NAME_TO_CODE: Record<string, string> = Object.fromEntries(
+  Object.entries(LANGUAGE_NAMES).map(([code, name]) => [name.toLowerCase(), code]),
+)
+
+function normalizeLanguage(raw: string | undefined | null): string {
+  const value = (raw ?? "").trim().toLowerCase()
+  if (!value || value === "auto" || value === "unknown" || value === "und") return ""
+  if (LANGUAGE_NAME_TO_CODE[value]) return LANGUAGE_NAME_TO_CODE[value]
+  return value.split(/[-_]/)[0]
+}
+
+const ENGLISH_STOPWORDS = new Set([
+  "the", "a", "an", "and", "or", "but", "is", "are", "was", "were", "be",
+  "been", "i", "you", "he", "she", "it", "we", "they", "my", "your", "his",
+  "her", "our", "their", "this", "that", "these", "those", "to", "of", "in",
+  "on", "at", "for", "with", "as", "by", "from", "not", "no", "yes", "do",
+  "does", "did", "have", "has", "had", "will", "would", "can", "could",
+  "what", "where", "when", "who", "how", "why", "there", "here", "if",
+  "then", "than", "so", "very", "just", "about", "into", "over", "after",
+  "before", "because", "please", "thank", "thanks", "hello", "good",
+  "morning", "afternoon", "evening",
+])
+
+function tokensOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s']/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+/** Heuristic: does this text read as English? Used only as a gate. */
+function looksEnglish(text: string): boolean {
+  const tokens = tokensOf(text)
+  if (tokens.length === 0) return false
+  // Non-Latin scripts are certainly not English.
+  if (/[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/.test(text)) {
+    return false
+  }
+  const hits = tokens.filter((t) => ENGLISH_STOPWORDS.has(t)).length
+  if (tokens.length <= 3) return hits >= 1
+  return hits >= 2 && hits / tokens.length >= 0.15
+}
+
+/** Token containment: how much of the shorter text appears in the longer. */
+function textOverlap(a: string, b: string): number {
+  const ta = new Set(tokensOf(a))
+  const tb = new Set(tokensOf(b))
+  if (ta.size === 0 || tb.size === 0) return 0
+  let shared = 0
+  for (const t of ta) if (tb.has(t)) shared += 1
+  return shared / Math.min(ta.size, tb.size)
+}
+
 /** Wrap text to a fixed character width for the lens. */
 function wrapText(text: string, width: number): string[] {
   const out: string[] = []
@@ -157,6 +218,12 @@ registerMiniapp(async (session) => {
   let page = 0
   let pages: string[] = []
   let unsubscribeTranslation: (() => void) | null = null
+  let unsubscribeTranscription: (() => void) | null = null
+  /** Most recent auto-detect transcription, used to gate translations
+   *  whose sourceLanguage Mentra did not reliably report. */
+  let lastTranscription: {language: string; text: string; at: number} | null = null
+  let ignoredCount = 0
+  let lastSourceSeen = ""
   let lastInput: string | null = null
   let lastInputAt: number | null = null
   let lastBezelCommand: BezelCommand | null = null
@@ -215,6 +282,8 @@ registerMiniapp(async (session) => {
       lensDensity,
       onLens,
       translationCount,
+      ignoredCount,
+      lastSourceSeen,
       startedAt,
       page,
       pageCount: Math.max(pages.length, 1),
@@ -366,7 +435,10 @@ registerMiniapp(async (session) => {
             (h): h is TranslationItem =>
               typeof h === "object" &&
               h !== null &&
-              typeof (h as TranslationItem).text === "string",
+              typeof (h as TranslationItem).text === "string" &&
+              // Drop any target-language echoes saved by v1.0.0.
+              normalizeLanguage((h as TranslationItem).sourceLanguage) !==
+                baseLanguage(targetLanguage),
           )
         }
       }
@@ -386,18 +458,101 @@ registerMiniapp(async (session) => {
 
   // ---- listening --------------------------------------------------------
 
+  /**
+   * Decide whether an event is a genuine translation of non-target
+   * speech. Fail closed: only show when there is positive evidence the
+   * speech was NOT already in the target language. Mentra's
+   * sourceLanguage alone proved unreliable for English speech on
+   * device (v1.0.0 showed English), so layer the checks:
+   *  1. Reported source, normalised (codes, full names, "auto").
+   *  2. Original vs translated text: near-identical = pass-through.
+   *  3. Original text reading as English (when target is English).
+   *  4. Concurrent auto-detect transcription language/text.
+   * Returns the source code to label the card with, or null to ignore.
+   */
+  function genuineSource(
+    rawSource: string,
+    text: string,
+    originalText: string | undefined,
+  ): string | null {
+    const target = baseLanguage(targetLanguage)
+    const source = normalizeLanguage(rawSource)
+    if (source) return source === target ? null : source
+
+    const original = (originalText ?? "").trim()
+    if (original) {
+      // Same words in and out = speech already in the target language.
+      if (textOverlap(original, text) >= 0.7) return null
+      if (target === "en" && looksEnglish(original)) return null
+      // Original clearly differs and does not read as the target:
+      // a real translation, source just unreported.
+      return ""
+    }
+
+    const recent =
+      lastTranscription && Date.now() - lastTranscription.at < 15000
+        ? lastTranscription
+        : null
+    if (recent) {
+      if (recent.language) {
+        return recent.language === target ? null : recent.language
+      }
+      if (recent.text && textOverlap(recent.text, text) >= 0.7) return null
+      if (target === "en" && recent.text && looksEnglish(recent.text)) return null
+    }
+    // No evidence either way: show nothing rather than echo English.
+    return null
+  }
+
+  function ignoreEvent(): void {
+    ignoredCount += 1
+    // If an interim of this speech is already on the lens, take it down.
+    if (interimOnLens) {
+      interim = ""
+      interimSource = ""
+      hideFromLens()
+      refreshPages()
+      renderStatusLens()
+    }
+    pushState()
+  }
+
   function subscribeTranslation(): void {
     if (unsubscribeTranslation) {
       unsubscribeTranslation()
       unsubscribeTranslation = null
     }
+    if (unsubscribeTranscription) {
+      unsubscribeTranscription()
+      unsubscribeTranscription = null
+    }
+    // Concurrent auto-detect transcription purely as a language gate
+    // for translation events with an unreported source. Its text is
+    // never shown or stored.
+    try {
+      unsubscribeTranscription = session.transcription.on((data) => {
+        lastTranscription = {
+          language: normalizeLanguage(data.language),
+          text: (data.text ?? "").trim(),
+          at: Date.now(),
+        }
+      })
+    } catch {
+      unsubscribeTranscription = null
+    }
     // Any source language → target. Mentra auto-detects the source.
     unsubscribeTranslation = session.translation.to(targetLanguage, (data) => {
       const text = (data.text ?? "").trim()
       if (!text) return
-      const source = data.sourceLanguage ?? ""
-      // Speech already in the target language needs no translation card.
-      if (source && baseLanguage(source) === baseLanguage(targetLanguage)) {
+      lastSourceSeen = data.sourceLanguage ?? ""
+      const source = genuineSource(
+        data.sourceLanguage ?? "",
+        text,
+        data.originalText,
+      )
+      // Speech already in the target language shows nothing.
+      if (source === null) {
+        ignoreEvent()
         return
       }
       error = ""
@@ -471,8 +626,18 @@ registerMiniapp(async (session) => {
       unsubscribeTranslation()
       unsubscribeTranslation = null
     }
+    if (unsubscribeTranscription) {
+      unsubscribeTranscription()
+      unsubscribeTranscription = null
+    }
+    lastTranscription = null
     try {
       session.translation.stop()
+    } catch {
+      // already torn down
+    }
+    try {
+      session.transcription.stop()
     } catch {
       // already torn down
     }
@@ -495,6 +660,8 @@ registerMiniapp(async (session) => {
     error = ""
     notice = ""
     translationCount = 0
+    ignoredCount = 0
+    lastSourceSeen = ""
     startedAt = null
     void persistHistory()
     pushState()
