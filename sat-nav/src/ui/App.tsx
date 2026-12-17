@@ -110,7 +110,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Sat Nav</h1>
-      <p className="muted small">v1.0.0 · driving directions on the lens · watch bezel previews turns</p>
+      <p className="muted small">v1.0.1 · driving directions on the lens · watch bezel previews turns</p>
       <p className="notice">
         ⚠ Set your destination before driving. Never type, tap or read this
         screen while moving — the lens shows one instruction at a time, and
@@ -219,6 +219,14 @@ export function App(): JSX.Element {
             >
               {state.status === "searching" ? "Searching…" : "Search"}
             </button>
+            {state.status === "searching" && (
+              <button
+                type="button"
+                onClick={() => mentra.send("cancel-search", {})}
+              >
+                Cancel
+              </button>
+            )}
           </div>
           {state.searchResults.length > 0 && (
             <>
@@ -338,8 +346,7 @@ export function App(): JSX.Element {
           speed-limit display — times are estimates.
         </p>
         <p className="muted small">
-          Privacy: your GPS coordinates are sent only to OpenStreetMap
-          Nominatim (place search) and OSRM (routing/re-routing), only when
+          Privacy: your GPS coordinates are sent only to Photon and OpenStreetMap Photon/Nominatim (place search) and OSRM (routing/re-routing), only when
           you search, plan or navigate. Recent places and favourites are
           stored on this phone only. Nothing else is stored or sent.
         </p>

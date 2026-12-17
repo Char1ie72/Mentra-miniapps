@@ -79,6 +79,7 @@ export interface Channels {
   // WebView → background
   "request-state": Record<string, never>
   search: {query: string}
+  "cancel-search": Record<string, never>
   "select-place": {place: Place}
   "toggle-favourite": {place: Place}
   "clear-destination": Record<string, never>

@@ -97,13 +97,23 @@ function normalisePlace(p: Place): Place {
   }
 }
 
-/** fetch with a hard timeout (AbortController may not exist in JSContext). */
-async function fetchJson(url: string): Promise<unknown> {
+/**
+ * fetch with a hard timeout (AbortController may not exist in JSContext).
+ * Nominatim and the OSRM demo server reject requests with no
+ * User-Agent (verified: HTTP 403 with an empty UA, 200 with one), so
+ * identify the app explicitly — also what Nominatim's usage policy asks.
+ */
+async function fetchJson(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<unknown> {
   const timeout = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error("request timed out")), FETCH_TIMEOUT_MS),
+    setTimeout(() => reject(new Error("request timed out")), timeoutMs),
   )
   const res = await Promise.race([
-    fetch(url, {headers: {Accept: "application/json"}}),
+    fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "SatNav-MentraMiniapp/1.0.1 (personal use; OpenStreetMap data)",
+      },
+    }),
     timeout,
   ])
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -389,70 +399,168 @@ registerMiniapp(async (session) => {
 
   // ---- search + routing ------------------------------------------------------
 
+  let searchToken = 0
+
+  /**
+   * Place search. Photon (komoot) first — verified to answer without a
+   * User-Agent, unlike Nominatim which 403s — with Nominatim as
+   * fallback. Query strings are built by hand: URLSearchParams may not
+   * exist in Mentra's JSContext, and v1.0.0 built params outside its
+   * try block, so a throw there left the UI stuck on "Searching…".
+   * Never waits on GPS: uses the last fix for bias if we have one.
+   */
   async function search(query: string): Promise<void> {
     const q = query.trim()
     if (!q || status === "navigating" || status === "rerouting") return
+    const token = ++searchToken
     searchQuery = q
     status = "searching"
     error = ""
     notice = ""
     refresh()
-    // Bias results around here when we can get a fix quickly.
-    if (!gps || Date.now() - gps.at > 120000) await getFix(4000)
-    const params = new URLSearchParams({
-      q,
-      format: "jsonv2",
-      limit: "6",
-      countrycodes: "gb",
-      "accept-language": "en-GB",
-    })
-    if (gps) {
-      const d = 0.5
-      params.set(
-        "viewbox",
-        `${gps.lng - d},${gps.lat + d},${gps.lng + d},${gps.lat - d}`,
-      )
-      params.set("bounded", "0")
-    }
+    if (!gps) refreshGps() // background only; search proceeds regardless
     try {
-      const json = (await fetchJson(
-        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-      )) as Array<{display_name?: string; name?: string; lat?: string; lon?: string}>
-      const seen = new Set<string>()
-      searchResults = []
-      for (const item of json) {
-        const lat = Number(item.lat)
-        const lng = Number(item.lon)
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
-        const id = placeId(lat, lng)
-        if (seen.has(id)) continue
-        seen.add(id)
-        const parts = (item.display_name ?? "").split(",").map((s) => s.trim())
-        const name = (item.name ?? "").trim() || parts[0] || "Unnamed place"
-        const detail = parts.filter((p) => p !== name).join(", ")
-        searchResults.push({id, name, detail, lat, lng})
+      let results: Place[] = []
+      let lastError: unknown = null
+      try {
+        results = await searchPhoton(q)
+      } catch (e) {
+        lastError = e
       }
+      if (results.length === 0) {
+        try {
+          results = await searchNominatim(q)
+        } catch (e) {
+          lastError = e
+        }
+      }
+      if (token !== searchToken) return // cancelled or superseded
+      if (results.length === 0 && lastError) throw lastError
+      searchResults = results
       status = route && destination ? "ready" : "idle"
       if (searchResults.length === 0) {
-        notice = `No places found for “${q}”. Try a town or postcode too.`
+        notice = `No places found for \u201c${q}\u201d. Try a town or postcode too.`
       }
     } catch (e) {
+      if (token !== searchToken) return
       status = route && destination ? "ready" : "idle"
       error = `Search failed (${e instanceof Error ? e.message : "network error"}). Check the phone connection and try again.`
     }
     refresh()
   }
 
+  function cancelSearch(): void {
+    searchToken += 1
+    if (status === "searching") {
+      status = route && destination ? "ready" : "idle"
+      notice = "Search cancelled."
+    }
+    refresh()
+  }
+
+  async function searchPhoton(q: string): Promise<Place[]> {
+    let url =
+      "https://photon.komoot.io/api/?q=" + encodeURIComponent(q) +
+      "&limit=6&lang=en"
+    if (gps) url += `&lat=${gps.lat}&lon=${gps.lng}`
+    const json = (await fetchJson(url, 10000)) as {
+      features?: Array<{
+        geometry?: {coordinates?: [number, number]}
+        properties?: Record<string, string | undefined>
+      }>
+    }
+    const seen = new Set<string>()
+    const out: Place[] = []
+    for (const f of json.features ?? []) {
+      const coords = f.geometry?.coordinates
+      if (!coords) continue
+      const lng = Number(coords[0])
+      const lat = Number(coords[1])
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
+      const props = f.properties ?? {}
+      if (props.countrycode && props.countrycode !== "GB") continue
+      const id = placeId(lat, lng)
+      if (seen.has(id)) continue
+      seen.add(id)
+      const name =
+        (props.name ?? "").trim() ||
+        [props.street, props.housenumber].filter(Boolean).join(" ").trim() ||
+        (props.city ?? "").trim() ||
+        "Unnamed place"
+      const detail = [
+        props.street && props.street !== name ? props.street : "",
+        props.district ?? "",
+        props.city && props.city !== name ? props.city : "",
+        props.county ?? "",
+        props.postcode ?? "",
+      ]
+        .filter(Boolean)
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .join(", ")
+      out.push({id, name, detail, lat, lng})
+    }
+    return out
+  }
+
+  async function searchNominatim(q: string): Promise<Place[]> {
+    let url =
+      "https://nominatim.openstreetmap.org/search?q=" +
+      encodeURIComponent(q) +
+      "&format=jsonv2&limit=6&countrycodes=gb&accept-language=en-GB"
+    if (gps) {
+      const d = 0.5
+      url +=
+        `&viewbox=${gps.lng - d},${gps.lat + d},${gps.lng + d},${gps.lat - d}` +
+        "&bounded=0"
+    }
+    const json = (await fetchJson(url, 10000)) as Array<{
+      display_name?: string
+      name?: string
+      lat?: string
+      lon?: string
+    }>
+    const seen = new Set<string>()
+    const out: Place[] = []
+    for (const item of json) {
+      const lat = Number(item.lat)
+      const lng = Number(item.lon)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
+      const id = placeId(lat, lng)
+      if (seen.has(id)) continue
+      seen.add(id)
+      const parts = (item.display_name ?? "").split(",").map((x) => x.trim())
+      const name = (item.name ?? "").trim() || parts[0] || "Unnamed place"
+      const detail = parts.filter((x) => x !== name).join(", ")
+      out.push({id, name, detail, lat, lng})
+    }
+    return out
+  }
+
   async function fetchRoute(fromLat: number, fromLng: number): Promise<NavRoute> {
     if (!destination) throw new Error("no destination set")
-    const url =
-      `https://router.project-osrm.org/route/v1/driving/` +
+    const path =
+      `/route/v1/driving/` +
       `${fromLng},${fromLat};${destination.lng},${destination.lat}` +
       `?overview=full&geometries=geojson&steps=true`
-    const json = await fetchJson(url)
-    const parsed = parseRoute(json, destination.name)
-    if (!parsed) throw new Error("no driving route found to that destination")
-    return parsed
+    // OSRM demo server first, FOSSGIS mirror as fallback (same API).
+    const bases = [
+      "https://router.project-osrm.org",
+      "https://routing.openstreetmap.de/routed-car",
+    ]
+    let lastError: unknown = null
+    for (const base of bases) {
+      try {
+        const json = await fetchJson(base + path)
+        const parsed = parseRoute(json, destination.name)
+        if (parsed) return parsed
+        lastError = new Error("no driving route found to that destination")
+      } catch (e) {
+        lastError = e
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("no driving route found to that destination")
   }
 
   function adoptRoute(newRoute: NavRoute): void {
@@ -839,6 +947,7 @@ registerMiniapp(async (session) => {
     refreshGps()
   })
   ui.on("search", ({query}) => void search(query))
+  ui.on("cancel-search", () => cancelSearch())
   ui.on("select-place", ({place}) => selectPlace(place))
   ui.on("toggle-favourite", ({place}) => toggleFavourite(place))
   ui.on("clear-destination", () => clearDestination())
