@@ -80,6 +80,7 @@ export function App(): JSX.Element {
         </p>
       )}
       <p className="notice">Status: {state.lastCheckResult}{state.lastCheckAt ? ` · ${new Date(state.lastCheckAt).toLocaleTimeString("en-GB")}` : ""} · heard {state.heardWords} words this session{state.lastHeardAt ? ` · last heard ${new Date(state.lastHeardAt).toLocaleTimeString("en-GB")}` : " · nothing heard yet"}</p>
+      {state.lastRawReply ? <p className="notice">Last Gemini reply: {state.lastRawReply}</p> : null}
       {state.error && <p className="error">{state.error}</p>}
       {state.notice && !state.error && <p className="muted">{state.notice}</p>}
 

@@ -57,6 +57,8 @@ export interface AppState {
   requestCount: number
   lastCheckResult: string
   lastCheckAt: number | null
+  /** Diagnostic: first 120 chars of last raw Gemini reply. */
+  lastRawReply: string
   heardWords: number
   lastHeardAt: number | null
   minNewWords: number

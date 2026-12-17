@@ -95,22 +95,19 @@ const STORAGE_KEYS = {
   cards: "lastCards",
 } as const
 
-const CARD_PROMPT = `You help one person join in a real conversation they are listening to through smart glasses. The transcript may contain recognition errors; infer sensibly and do not invent facts or personal details about the speakers. You do not know which speaker, if any, is the wearer.
+const CARD_PROMPT = `You help one person join in a conversation they are hearing through smart glasses. The transcript may have recognition errors; infer sensibly. TV, radio, news, podcasts, small talk and one person talking all count.
 
-SENSITIVITY — sit this one out: if the conversation seems private, personal, distressing, medical, financial, or about someone present in a sensitive way (health, money, relationships, grief, conflict, someone being criticised or discussed behind their back), reply with exactly: NO_CARD. Speech from TV, radio, news or one person talking still counts: suggest lines about that topic. Only reply NO_CARD for music lyrics, adverts, pure logistics, repetition, or too little substance to work with.
+ALWAYS produce a card. The ONLY exception is a genuinely private, distressing, medical, financial or sensitive conversation about someone present — then reply exactly: NO_CARD. For everything else, even if the topic is unclear, repetitive or mundane, still produce a card: use a generic friendly line if needed. Never reply NO_CARD just because the topic seems ordinary, unclear, or already covered.
 
-Otherwise, suggest things the wearer could naturally say next to join in. Lines must sound like a real person talking, not a quiz show host, not a comedian doing a bit, and not try-hard: plain British English, short, warm, easy to say out loud exactly as written. No puns unless they fall out naturally, no "fun fact!" energy, no showing off, no lecturing, nothing that pretends the wearer knows more than they do. A good line opens the conversation up rather than closing it down.
+Lines must sound like a real person: plain British English, short, warm, easy to say exactly as written. No showing off, no lecturing.
 
-Reply in EXACTLY this plain-text format (no markdown, no extra lines):
-TOPIC: <3-5 words only>
-SAY: <THE single best line to say next, under 70 characters>
-SAY: <a short observation or reaction a real person might chip in with>
-SAY: <optional third line: light humour, only if it comes naturally; omit rather than force it>
-KNOW: <one useful, accurate fact that adds something; if unsure, keep it general rather than inventing a number or date>
+Reply in this format (plain text, no markdown):
+TOPIC: <3-5 words>
+SAY: <best line to say next, under 70 characters>
+SAY: <another short line>
+KNOW: <one useful fact, under 90 characters>
 
-Each SAY line under 80 characters, KNOW under 90. Be brief. Do not repeat or rephrase suggestions already given in the previous suggestions list — offer something fresh, and if the topic has moved on, follow the new topic.
-
-Previous suggestions already given (do not repeat these):
+Do not repeat previous suggestions:
 `
 
 /** Wrap text to a fixed character width for the lens. */
@@ -191,7 +188,6 @@ registerMiniapp(async (session) => {
   let pace: "fast" | "normal" = "fast"
   let pauseTimer: ReturnType<typeof setTimeout> | null = null
   let lastRequestAt = 0
-  let noCardRetryUsed = false
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
   /** True only while a card is within its on-lens display window. */
@@ -200,6 +196,7 @@ registerMiniapp(async (session) => {
   let requestCount = 0
   let lastCheckResult = "Not checked yet"
   let lastCheckAt: number | null = null
+  let lastRawReply = ""
   let lastHeardAt: number | null = null
   let startedAt: number | null = null
   let page = 0
@@ -273,6 +270,7 @@ registerMiniapp(async (session) => {
       requestCount,
       lastCheckResult,
       lastCheckAt,
+      lastRawReply,
       heardWords: totalWords(),
       lastHeardAt,
       minNewWords: MIN_NEW_WORDS,
@@ -533,7 +531,7 @@ registerMiniapp(async (session) => {
         if (pauseTimer) clearTimeout(pauseTimer)
         pauseTimer = setTimeout(() => {
           pauseTimer = null
-          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? 12000 : 30000)) void requestCard(false)
+          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? 20000 : 40000)) void requestCard(false)
         }, pace === "fast" ? 2500 : 4000)
         // Heard words never go on the lens or the phone UI: they stay
         // in background memory until Stop clears them.
@@ -614,6 +612,7 @@ registerMiniapp(async (session) => {
       return
     }
     if (!force && newWords() < MIN_NEW_WORDS) return
+    if (!force && Date.now() - lastRequestAt < (pace === "fast" ? 20000 : 40000)) return
 
     if (!apiKey) {
       error =
@@ -642,9 +641,7 @@ registerMiniapp(async (session) => {
     const prompt =
       CARD_PROMPT +
       (previous || "- (none yet)") +
-      (force
-        ? "\n\nGive fresh lines unless the topic is genuinely sensitive/private. TV, radio, news, small talk and one person talking all count — find one natural line."
-        : "") +
+      (force ? "\n\nGive fresh lines now." : "") +
       "\n\nRecent conversation transcript:\n" +
       recentContext()
     const wordsAtRequest = totalWords()
@@ -690,25 +687,18 @@ registerMiniapp(async (session) => {
         return
       }
       const text = extractGeminiText(parsed).trim()
+      lastRawReply = text.replace(/\s+/g, " ").slice(0, 120)
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
-      nextCheckAt = Date.now() + (pace === "fast" ? 15000 : intervalSec * 1000)
+      nextCheckAt = Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000)
 
       if (!text) {
         lastCheckResult = "Gemini returned an empty reply — will try again"
         notice = "Gemini returned an empty reply — still listening."
-      } else if (text === "NO_CARD" || text.startsWith("NO_CARD")) {
-        if (!noCardRetryUsed && !force) {
-          noCardRetryUsed = true
-          coveredWords = Math.max(0, wordsAtRequest - MIN_NEW_WORDS)
-          lastCheckResult = "Sat out — retrying once, looser"
-          setTimeout(() => void requestCard(true), 150)
-        }
-        noCardRetryUsed = false
-        lastCheckResult = "Checked — Gemini sat this one out (nothing to add / sensitive topic)"
+      } else if (/^NO_CARD[.!]?$/i.test(text)) {
+        lastCheckResult = "Checked — Gemini sat this one out (sensitive topic)"
         notice = "Nothing to add just now — still listening. Tap More ideas to force fresh lines."
       } else {
-        noCardRetryUsed = false
         lastCheckResult = "Suggestion card shown on lens"
         const card = parseCard(text)
         cards = [card, ...cards]
@@ -722,7 +712,7 @@ registerMiniapp(async (session) => {
       const httpStatus = (err as {httpStatus?: number})?.httpStatus
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
-        Date.now() + (pace === "fast" ? 15000 : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
+        Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
       lastCheckResult = httpStatus ? `Gemini error HTTP ${httpStatus}` : "Gemini request failed"
       lastCheckAt = Date.now()
       error =
@@ -751,14 +741,26 @@ registerMiniapp(async (session) => {
     }
     const topic = field("TOPIC")
     const say = cleaned
-      .filter((l) => l.toUpperCase().startsWith("SAY:"))
-      .map((l) => l.slice(4).trim().replace(/^["“]|["”]$/g, ""))
+      .filter((l) => /^(SAY|LINE|SUGGESTION)\s*\d*\s*:/i.test(l))
+      .map((l) => l.replace(/^[^:]+:\s*/, "").trim().replace(/^["“]|["”]$/g, ""))
       .filter(Boolean)
       .slice(0, 3)
     const know = field("KNOW")
     if (say.length === 0) {
-      // Model ignored the format: show what it said, honestly labelled,
-      // rather than dropping a card the wearer is waiting for.
+      // Tolerant fallback: any non-NO_CARD reply becomes a card.
+      const plain = cleaned.filter((l) => !/^(TOPIC|KNOW|FACT)\s*:/i.test(l) && !/^NO_CARD/i.test(l))
+      if (plain.length > 0) {
+        const fallbackSay = plain.slice(0, 3)
+        return {
+          id: nextCardId++,
+          at: Date.now(),
+          title: topic ? `Topic: ${topic}` : "Topic: joining in",
+          topic: topic || "joining in",
+          say: fallbackSay,
+          know,
+          body: [...fallbackSay.map((line) => `Say: ${line}`), know ? `Know: ${know}` : ""].filter(Boolean).join("\n"),
+        }
+      }
       const body = cleaned.join("\n").trim()
       return {
         id: nextCardId++,
