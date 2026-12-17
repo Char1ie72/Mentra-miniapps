@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Scroll text on the G1 lens with the Galaxy Watch4 Classic rotating bezel via G1 Bezel notifications (G1_SCROLL_DOWN / G1_SCROLL_UP).",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows the paged text being scrolled on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Optional glasses input if Mentra delivers it; scrolling is driven by watch notifications, not temple taps.",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Watch Scroll Test",
+  "packageName": "io.github.char1ie72.watch_scroll",
+  "permissions": [
+    {
+      "description": "Receives scroll commands from the G1 Bezel phone app notifications (titled G1_SCROLL_DOWN / G1_SCROLL_UP) so your watch bezel can turn pages on the glasses. Notification titles are only shown in this app diagnostic list and are never sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.0.0"
+}
