@@ -7,6 +7,7 @@ export function App(): JSX.Element {
   const [modelInput, setModelInput] = useState("")
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [wakeInput, setWakeInput] = useState(true)
   const [questionInput, setQuestionInput] = useState("")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
@@ -19,6 +20,7 @@ export function App(): JSX.Element {
         settingsLoaded.current = true
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
+        setWakeInput(next.wakeWordRequired)
       }
     })
     mentra.send("request-state", {})
@@ -42,6 +44,7 @@ export function App(): JSX.Element {
       model: modelInput,
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
+      wakeWordRequired: wakeInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -58,9 +61,15 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Boris Lens</h1>
-      <p className="muted small">v1.0.0 · ask out loud, answer on the lens</p>
+      <p className="muted small">v1.1.0 · say "Hey Boris", answer on the lens</p>
       <p className="status">
-        {listening ? "● Listening" : "Paused"}
+        {listening
+          ? state.wakeState === "waiting"
+            ? '○ Listening — say "Hey Boris"'
+            : state.wakeState === "followup"
+              ? "● Listening — follow-up window open"
+              : "● Listening"
+          : "Paused"}
         {state.thinking ? " · Boris is thinking…" : ""}
         {listening && state.startedAt
           ? ` · since ${new Date(state.startedAt).toLocaleTimeString("en-GB")}`
@@ -100,12 +109,21 @@ export function App(): JSX.Element {
         )}
       </div>
       <p className="muted small">
-        Start listening, ask your question out loud ("Boris, …" works,
-        but the name is optional), then pause — the pause sends it.
-        Follow-ups keep context, so "and in miles?" works. Turn your
-        Galaxy Watch bezel to page a long answer. It never listens by
-        itself.
+        Start listening, then say "Hey Boris" followed by your
+        question, and pause — the pause sends it. Other conversation
+        is ignored. After an answer you have about 20 seconds to ask
+        a follow-up without the wake word, and follow-ups keep
+        context, so "and in miles?" works. Turn your Galaxy Watch
+        bezel to page a long answer. It never listens by itself, and
+        "Hey Boris" can't launch it while it's closed — open it here
+        first.
       </p>
+      {listening && state.wakeWordRequired && state.ignoredCount > 0 && (
+        <p className="muted small">
+          Ignored {state.ignoredCount} thing{state.ignoredCount === 1 ? "" : "s"} not
+          starting with "Hey Boris" this session.
+        </p>
+      )}
       {(state.pendingQuestion || state.interim) && (
         <p className="muted">
           Hearing: {state.pendingQuestion}
@@ -201,6 +219,13 @@ export function App(): JSX.Element {
             <option value={15}>15 seconds</option>
             <option value={30}>30 seconds</option>
             <option value={60}>60 seconds</option>
+          </select>
+        </label>
+        <label>
+          Wake word
+          <select value={wakeInput ? "on" : "off"} onChange={(e) => setWakeInput(e.target.value === "on")}>
+            <option value="on">Required — only answer "Hey Boris …" (default)</option>
+            <option value="off">Off — answer any question while listening</option>
           </select>
         </label>
         <label>

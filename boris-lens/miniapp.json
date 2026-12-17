@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Ask a question out loud, get a brief answer on your glasses lens. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer.",
+  "description": "Say \"Hey Boris\" and ask a question out loud, get a brief answer on your glasses lens. Other conversation is ignored. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

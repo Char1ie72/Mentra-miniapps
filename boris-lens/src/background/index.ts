@@ -13,9 +13,14 @@
  * Only while listening is explicitly switched on (phone UI Start/Stop;
  * never auto-starts): final transcription lines build up a question;
  * after a short pause in speech the question is sent in ONE Gemini
- * request, with the last few exchanges as follow-up context. Saying
- * "Boris, ..." works but the name is optional and is stripped. Very
- * short noise is ignored. The answer shows paged on the lens (full
+ * request, with the last few exchanges as follow-up context. By
+ * default a wake word is required: only speech starting with
+ * "Hey Boris" (or "Boris" / "OK Boris") is acted on — all other
+ * conversation is ignored and never sent anywhere. After an answer
+ * there is a short follow-up window to ask again without the wake
+ * word. The wake requirement can be switched off in Settings.
+ * (Mentra cannot launch a closed miniapp by voice; listening must
+ * be started in the phone UI first.) The answer shows paged on the lens (full
  * 5-line wall, dense wrap), pages auto-advance, then it auto-hides
  * back to a listening indicator. Galaxy Watch bezel turns pages via
  * the G1 Bezel companion's G1_SCROLL_DOWN / G1_SCROLL_UP silent
@@ -44,6 +49,10 @@ const LENS_LINES_PER_PAGE = 5
 const QUESTION_PAUSE_MS = 2500
 /** Ignore utterances shorter than this many words (noise / filler). */
 const MIN_QUESTION_WORDS = 3
+/** After an answer, this long to ask a follow-up without "Hey Boris". */
+const FOLLOWUP_WINDOW_MS = 20_000
+/** Wake word heard but no question followed: fall back to waiting. */
+const ARMED_TIMEOUT_MS = 20_000
 /** Past exchanges included as follow-up context. */
 const CONTEXT_EXCHANGES = 4
 const BEZEL_DEBOUNCE_MS = 250
@@ -55,6 +64,7 @@ const STORAGE_KEYS = {
   model: "geminiModel",
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
+  wakeWordRequired: "wakeWordRequired",
   exchanges: "lastExchanges",
 } as const
 
@@ -109,11 +119,25 @@ function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length
 }
 
+/**
+ * Wake phrase at the START of an utterance, tolerant of transcription
+ * variants: "Hey Boris", "OK Boris", "Hi Boris", bare "Boris", and
+ * common mis-hearings of the name. Returns the rest of the utterance
+ * (the question, possibly empty), or null if no wake phrase.
+ */
+const WAKE_RE =
+  /^\s*(?:hey|hi|hello|ok|okay|oi|a)?[\s,]+(?:boris|borris|boriss)\b[\s,.:;-]*/i
+const WAKE_BARE_RE = /^\s*(?:boris|borris|boriss)\b[\s,.:;-]*/i
+
+function matchWakePhrase(text: string): string | null {
+  const m = WAKE_RE.exec(text) ?? WAKE_BARE_RE.exec(text)
+  if (!m) return null
+  return text.slice(m[0].length).trim()
+}
+
 /** Strip an optional spoken "Boris," / "Hey Boris" prefix. */
 function stripWakeName(text: string): string {
-  return text
-    .replace(/^\s*(hey|hi|ok|okay)?\s*boris\b[\s,.:;-]*/i, "")
-    .trim()
+  return matchWakePhrase(text) ?? text.trim()
 }
 
 type BezelCommand = "next" | "prev" | "top"
@@ -140,6 +164,16 @@ registerMiniapp(async (session) => {
   let model = DEFAULT_MODEL
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
+  let wakeWordRequired = true
+  /** Wake phrase heard; collecting the question that follows it. */
+  let armed = false
+  let armedTimer: ReturnType<typeof setTimeout> | null = null
+  /** Ask again without the wake word until this time. */
+  let followUpUntil = 0
+  let followUpTimer: ReturnType<typeof setTimeout> | null = null
+  let ignoredCount = 0
+  /** A lone "hey"/"ok" final that might pair with a following "Boris…". */
+  let heldWakePrefix = false
   let answerOnLens = false
   let pageTimer: ReturnType<typeof setTimeout> | null = null
   let questionTimer: ReturnType<typeof setTimeout> | null = null
@@ -176,9 +210,19 @@ registerMiniapp(async (session) => {
     page = Math.min(page, Math.max(answerPages.length - 1, 0))
   }
 
+  function wakeState(): AppState["wakeState"] {
+    if (!wakeWordRequired) return "off"
+    if (armed) return "armed"
+    if (Date.now() < followUpUntil || answerOnLens) return "followup"
+    return "waiting"
+  }
+
   function snapshot(): AppState {
     return {
       listening,
+      wakeWordRequired,
+      wakeState: wakeState(),
+      ignoredCount,
       thinking,
       pendingQuestion: pendingQuestion(),
       interim,
@@ -274,7 +318,19 @@ registerMiniapp(async (session) => {
       renderLensFull(text)
       return
     }
-    renderLens(header, listening ? "● listening — ask away" : "○ paused")
+    if (!listening) {
+      renderLens(header, "○ paused")
+      return
+    }
+    const ws = wakeState()
+    renderLens(
+      header,
+      ws === "waiting"
+        ? '○ Say "Hey Boris"'
+        : ws === "followup"
+          ? "● listening — follow-up?"
+          : "● listening — ask away",
+    )
   }
 
   // ---- answer display window --------------------------------------------
@@ -301,6 +357,8 @@ registerMiniapp(async (session) => {
           armPageTimer()
         } else {
           answerOnLens = false
+          // Reading time doesn't eat the follow-up window.
+          openFollowUpWindow()
           pushState()
           renderStatusLens()
         }
@@ -339,6 +397,9 @@ registerMiniapp(async (session) => {
       model = stored[STORAGE_KEYS.model] || DEFAULT_MODEL
       const storedCardShow = Number(stored[STORAGE_KEYS.cardShowSec])
       if (ALLOWED_CARD_SHOW.includes(storedCardShow)) cardShowSec = storedCardShow
+      const storedWake = stored[STORAGE_KEYS.wakeWordRequired]
+      if (storedWake === "0") wakeWordRequired = false
+      else if (storedWake === "1") wakeWordRequired = true
       const storedDensity = stored[STORAGE_KEYS.lensDensity]
       if (storedDensity === "comfortable" || storedDensity === "dense" || storedDensity === "maximum") {
         lensDensity = storedDensity
@@ -384,13 +445,90 @@ registerMiniapp(async (session) => {
       const question = stripWakeName(pendingQuestion())
       pendingParts = []
       interim = ""
-      if (countWords(question) < MIN_QUESTION_WORDS) {
+      const minWords = wakeWordRequired ? 1 : MIN_QUESTION_WORDS
+      if (countWords(question) < minWords) {
         // Noise / filler: ignore quietly, keep listening.
         pushState()
         return
       }
       void askBoris(question)
     }, QUESTION_PAUSE_MS)
+  }
+
+  function cancelArmedTimer(): void {
+    if (armedTimer !== null) {
+      clearTimeout(armedTimer)
+      armedTimer = null
+    }
+  }
+
+  function disarm(): void {
+    armed = false
+    cancelArmedTimer()
+  }
+
+  function arm(): void {
+    armed = true
+    cancelArmedTimer()
+    armedTimer = setTimeout(() => {
+      armedTimer = null
+      if (pendingParts.length === 0) {
+        armed = false
+        heldWakePrefix = false
+        pushState()
+        renderStatusLens()
+      }
+    }, ARMED_TIMEOUT_MS)
+  }
+
+  function openFollowUpWindow(): void {
+    if (!wakeWordRequired) return
+    followUpUntil = Date.now() + FOLLOWUP_WINDOW_MS
+    if (followUpTimer !== null) clearTimeout(followUpTimer)
+    followUpTimer = setTimeout(() => {
+      followUpTimer = null
+      followUpUntil = 0
+      pushState()
+      if (!answerOnLens && !thinking) renderStatusLens()
+    }, FOLLOWUP_WINDOW_MS)
+  }
+
+  function closeFollowUpWindow(): void {
+    followUpUntil = 0
+    if (followUpTimer !== null) {
+      clearTimeout(followUpTimer)
+      followUpTimer = null
+    }
+  }
+
+  /**
+   * Gate one final transcription line. Returns the text to collect as
+   * (part of) a question, or null to ignore the line entirely.
+   */
+  function gateFinalLine(text: string): string | null {
+    if (!wakeWordRequired) return text
+    if (armed || Date.now() < followUpUntil || answerOnLens) {
+      // Already collecting / follow-up window: accept, stripping any
+      // repeated wake phrase.
+      return stripWakeName(text) || null
+    }
+    // A previous lone "hey"/"ok" may pair with this "Boris …" line.
+    const candidate = heldWakePrefix ? `hey ${text}` : text
+    heldWakePrefix = false
+    const rest = matchWakePhrase(candidate)
+    if (rest !== null) {
+      arm()
+      pushState()
+      renderStatusLens()
+      return rest || null
+    }
+    if (/^(hey|hi|ok|okay)[.!?]*$/i.test(text.trim())) {
+      heldWakePrefix = true
+      return null
+    }
+    ignoredCount += 1
+    pushState()
+    return null
   }
 
   function startListening(): void {
@@ -404,18 +542,28 @@ registerMiniapp(async (session) => {
       const text = data.text.trim()
       if (!text) return
       if (data.isFinal) {
-        if (pendingParts[pendingParts.length - 1] !== text) {
-          pendingParts.push(text)
-        }
         interim = ""
+        const accepted = gateFinalLine(text)
+        if (accepted === null) {
+          // Not for Boris: ignored, nothing sent anywhere.
+          pushState()
+          return
+        }
+        if (pendingParts[pendingParts.length - 1] !== accepted) {
+          pendingParts.push(accepted)
+        }
         pushState()
+        renderStatusLens()
         // Pause in speech = end of question.
         if (!thinking) armQuestionTimer()
       } else {
-        interim = text
-        // Still speaking: hold the question timer.
-        cancelQuestionTimer()
-        pushState()
+        // Only surface interim speech that is (or may become) a question.
+        if (!wakeWordRequired || armed || Date.now() < followUpUntil || answerOnLens) {
+          interim = text
+          // Still speaking: hold the question timer.
+          cancelQuestionTimer()
+          pushState()
+        }
       }
     })
     pushState()
@@ -432,6 +580,9 @@ registerMiniapp(async (session) => {
     }
     pendingParts = []
     interim = ""
+    disarm()
+    closeFollowUpWindow()
+    heldWakePrefix = false
     hideAnswerFromLens()
     pushState()
     renderStatusLens()
@@ -467,6 +618,8 @@ registerMiniapp(async (session) => {
     thinking = true
     error = ""
     notice = ""
+    disarm()
+    closeFollowUpWindow()
     hideAnswerFromLens()
     pushState()
     renderStatusLens()
@@ -536,6 +689,9 @@ registerMiniapp(async (session) => {
       // History is kept; the failed question is not added as an exchange.
     } finally {
       thinking = false
+      // Brief window to follow up without saying "Hey Boris" again;
+      // extended again when the answer leaves the lens.
+      if (listening) openFollowUpWindow()
       pushState()
       renderStatusLens()
       // Speech that arrived while thinking becomes the next question.
@@ -659,12 +815,21 @@ registerMiniapp(async (session) => {
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-exchange", ({id}) => showExchange(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, cardShowSec: newCardShow, lensDensity: newDensity}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, cardShowSec: newCardShow, lensDensity: newDensity, wakeWordRequired: newWake}) => {
     if (newKey.trim()) apiKey = newKey.trim()
     model = newModel.trim() || DEFAULT_MODEL
     if (ALLOWED_CARD_SHOW.includes(newCardShow)) cardShowSec = newCardShow
     if (newDensity === "comfortable" || newDensity === "dense" || newDensity === "maximum") {
       lensDensity = newDensity
+    }
+    if (typeof newWake === "boolean" && newWake !== wakeWordRequired) {
+      wakeWordRequired = newWake
+      disarm()
+      closeFollowUpWindow()
+      heldWakePrefix = false
+      pendingParts = []
+      interim = ""
+      cancelQuestionTimer()
     }
     void session.storage
       .setMultiple({
@@ -672,6 +837,7 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.model]: model,
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
+        [STORAGE_KEYS.wakeWordRequired]: wakeWordRequired ? "1" : "0",
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""

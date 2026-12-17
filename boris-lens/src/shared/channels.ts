@@ -16,6 +16,14 @@ export type LensDensity = "comfortable" | "dense" | "maximum"
 
 export interface AppState {
   listening: boolean
+  /** Only respond to speech starting with "Hey Boris" (default on). */
+  wakeWordRequired: boolean
+  /** waiting = say Hey Boris; armed = wake heard, collecting question;
+   *  followup = brief window to ask again without the wake word;
+   *  off = wake word not required. */
+  wakeState: "waiting" | "armed" | "followup" | "off"
+  /** Non-wake utterances ignored this session (count only, never stored). */
+  ignoredCount: number
   thinking: boolean
   /** Speech heard for the current question, not yet sent. Phone-UI only. */
   pendingQuestion: string
@@ -48,7 +56,7 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "ask-text": {question: string}
-  "save-settings": {apiKey: string; model: string; cardShowSec: number; lensDensity: LensDensity}
+  "save-settings": {apiKey: string; model: string; cardShowSec: number; lensDensity: LensDensity; wakeWordRequired: boolean}
   "clear-all": Record<string, never>
   "show-exchange": {id: number}
   "share-exchange": {id: number}

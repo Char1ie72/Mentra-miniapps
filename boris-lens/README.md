@@ -13,7 +13,7 @@ messages or memory. For those, ask the real Boris in the Muse app.
 1. Open Boris Lens in Mentra, paste your free Gemini key in Settings
    (same key as Context Lens; stored only on the phone).
 2. Tap **Start listening** on the phone. It never listens by itself.
-3. Ask out loud — "Boris, …" works, the name is optional — then pause.
+3. Say "Hey Boris" then ask your question out loud, then pause. Other conversation is ignored. After an answer you have ~20 seconds to ask a follow-up without the wake word. (Wake word can be switched off in Settings. Note: "Hey Boris" cannot launch the app while it is closed — open it and tap Start first.)
    The pause sends the question (one Gemini request).
 4. The answer appears on the lens, pages auto-advancing, then
    auto-hides. Turn your Galaxy Watch bezel to page manually.
