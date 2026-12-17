@@ -53,7 +53,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Wingman</h1>
-      <p className="muted small">v1.0.0 · things to say · watch bezel paging</p>
+      <p className="muted small">v1.0.1 · things to say · watch bezel paging</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {state.thinking ? " · thinking of something to say…" : ""}
@@ -76,6 +76,7 @@ export function App(): JSX.Element {
           is stored only on this phone.
         </p>
       )}
+      <p className="notice">Status: {state.lastCheckResult}{state.lastCheckAt ? ` · ${new Date(state.lastCheckAt).toLocaleTimeString("en-GB")}` : ""} · heard {state.heardWords} words this session{state.lastHeardAt ? ` · last heard ${new Date(state.lastHeardAt).toLocaleTimeString("en-GB")}` : " · nothing heard yet"}</p>
       {state.error && <p className="error">{state.error}</p>}
       {state.notice && !state.error && <p className="muted">{state.notice}</p>}
 
@@ -274,7 +275,7 @@ export function App(): JSX.Element {
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. While listening,
           the last ~500 words heard are sent to Google Gemini using your
-          key each time a card is made (only when at least 25 new words
+          key each time a card is made (only when at least 12 new words
           have been heard, or when you tap More ideas). Nothing is sent
           while paused, the transcript is never stored, and it is cleared
           when you stop — only the suggestion cards above are kept.

@@ -72,7 +72,7 @@ const DEFAULT_DENSITY: LensDensity = "dense"
 /** Lines in the G1 firmware text wall — card pages use all of them. */
 const LENS_LINES_PER_PAGE = 5
 /** Minimum new words of speech before an automatic suggestion check. */
-const MIN_NEW_WORDS = 25
+const MIN_NEW_WORDS = 12
 /** Words of recent transcript sent as context with each request. */
 const CONTEXT_WORDS = 500
 /** Bezel command notifications are debounced so one turn can't skip pages. */
@@ -96,7 +96,7 @@ const STORAGE_KEYS = {
 
 const CARD_PROMPT = `You help one person join in a real conversation they are listening to through smart glasses. The transcript may contain recognition errors; infer sensibly and do not invent facts or personal details about the speakers. You do not know which speaker, if any, is the wearer.
 
-SENSITIVITY — sit this one out: if the conversation seems private, personal, distressing, medical, financial, or about someone present in a sensitive way (health, money, relationships, grief, conflict, someone being criticised or discussed behind their back), reply with exactly: NO_CARD. Also reply NO_CARD if there is no real conversation to join (music, TV, adverts, announcements, logistics, repetition, too little substance), or if anything you could suggest would be forced, intrusive, or repeat what was just said. No card is always better than a bad card.
+SENSITIVITY — sit this one out: if the conversation seems private, personal, distressing, medical, financial, or about someone present in a sensitive way (health, money, relationships, grief, conflict, someone being criticised or discussed behind their back), reply with exactly: NO_CARD. Speech from TV, radio, news or one person talking still counts: suggest lines about that topic. Only reply NO_CARD for music lyrics, adverts, pure logistics, repetition, or too little substance to work with.
 
 Otherwise, suggest things the wearer could naturally say next to join in. Lines must sound like a real person talking, not a quiz show host, not a comedian doing a bit, and not try-hard: plain British English, short, warm, easy to say out loud exactly as written. No puns unless they fall out naturally, no "fun fact!" energy, no showing off, no lecturing, nothing that pretends the wearer knows more than they do. A good line opens the conversation up rather than closing it down.
 
@@ -193,6 +193,9 @@ registerMiniapp(async (session) => {
   let cardOnLens = false
   let cardPageTimer: ReturnType<typeof setTimeout> | null = null
   let requestCount = 0
+  let lastCheckResult = "Not checked yet"
+  let lastCheckAt: number | null = null
+  let lastHeardAt: number | null = null
   let startedAt: number | null = null
   let page = 0
   let cardPages: string[] = []
@@ -258,6 +261,11 @@ registerMiniapp(async (session) => {
       lensDensity,
       cardOnLens,
       requestCount,
+      lastCheckResult,
+      lastCheckAt,
+      heardWords: totalWords(),
+      lastHeardAt,
+      minNewWords: MIN_NEW_WORDS,
       newWords: newWords(),
       startedAt,
       page,
@@ -350,7 +358,7 @@ registerMiniapp(async (session) => {
       return
     }
     if (listening) {
-      renderLens(header, thinking ? "● listening — thinking of something to say…" : "● listening")
+      renderLens(header, thinking ? "● listening — thinking of something to say…" : !apiKey ? "● listening\nNo Gemini key yet — add it in Wingman Settings on your phone" : `● listening · ${newWords()}/${MIN_NEW_WORDS} words`)
     } else {
       renderLens(header, "○ paused")
     }
@@ -491,7 +499,9 @@ registerMiniapp(async (session) => {
     notice = ""
     hideCardFromLens()
     startedAt = Date.now()
-    nextCheckAt = Date.now() + intervalSec * 1000
+    nextCheckAt = Date.now() + 10000
+    lastCheckResult = apiKey ? `Waiting for speech (0/${MIN_NEW_WORDS} words)` : "No Gemini key saved — paste it in Settings below"
+    lastHeardAt = null
 
     unsubscribeTranscription = session.transcription.on((data) => {
       const text = data.text.trim()
@@ -503,7 +513,10 @@ registerMiniapp(async (session) => {
           lines.push({at: Date.now(), text, language: data.language})
         }
         interim = ""
+        lastHeardAt = Date.now()
+        if (!thinking) lastCheckResult = newWords() >= MIN_NEW_WORDS ? "Enough speech heard — checking shortly" : `Waiting for more speech (${newWords()}/${MIN_NEW_WORDS} words)`
         pushState()
+        if (!cardOnLens && !error) renderStatusLens()
         // Heard words never go on the lens or the phone UI: they stay
         // in background memory until Stop clears them.
       } else {
@@ -569,9 +582,15 @@ registerMiniapp(async (session) => {
    */
   async function requestCard(force: boolean): Promise<void> {
     if (!listening || thinking) return
+    if (totalWords() === 0 && interim.trim()) {
+      lines.push({at: Date.now(), text: interim.trim()})
+      interim = ""
+    }
     if (totalWords() === 0) {
       if (force) {
         notice = "Nothing heard yet — give it a few seconds of conversation first."
+        lastCheckResult = "More ideas tapped, but nothing heard yet"
+        lastCheckAt = Date.now()
         pushState()
       }
       return
@@ -581,6 +600,8 @@ registerMiniapp(async (session) => {
     if (!apiKey) {
       error =
         "No Gemini API key saved yet. Paste your free key in Settings in the phone app — listening continues, but no cards until then."
+      lastCheckResult = "No Gemini key saved — paste it in Settings below"
+      lastCheckAt = Date.now()
       nextCheckAt = Date.now() + intervalSec * 1000
       pushState()
       renderStatusLens()
@@ -588,6 +609,8 @@ registerMiniapp(async (session) => {
     }
 
     thinking = true
+    lastCheckResult = "Asking Gemini for suggestions…"
+    lastCheckAt = Date.now()
     error = ""
     notice = ""
     pushState()
@@ -623,7 +646,7 @@ registerMiniapp(async (session) => {
         },
         body: JSON.stringify({
           contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0.7, maxOutputTokens: 400},
+          generationConfig: {temperature: 0.7, maxOutputTokens: 640},
         }),
       })
       // The background JSContext may not support AbortController reliably,
@@ -653,9 +676,14 @@ registerMiniapp(async (session) => {
       coveredWords = wordsAtRequest
       nextCheckAt = Date.now() + intervalSec * 1000
 
-      if (!text || text === "NO_CARD" || text.startsWith("NO_CARD")) {
-        notice = "Nothing to add just now — still listening."
+      if (!text) {
+        lastCheckResult = "Gemini returned an empty reply — will try again"
+        notice = "Gemini returned an empty reply — still listening."
+      } else if (text === "NO_CARD" || text.startsWith("NO_CARD")) {
+        lastCheckResult = "Checked — Gemini sat this one out (nothing to add / sensitive topic)"
+        notice = "Nothing to add just now — still listening. Tap More ideas to force fresh lines."
       } else {
+        lastCheckResult = "Suggestion card shown on lens"
         const card = parseCard(text)
         cards = [card, ...cards]
         currentCardId = card.id
@@ -669,6 +697,8 @@ registerMiniapp(async (session) => {
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
         Date.now() + intervalSec * 1000 * (httpStatus === 429 ? 2 : 1)
+      lastCheckResult = httpStatus ? `Gemini error HTTP ${httpStatus}` : "Gemini request failed"
+      lastCheckAt = Date.now()
       error =
         err instanceof Error && err.message === "timeout"
           ? "Gemini took too long to reply. Still listening — will try again shortly."

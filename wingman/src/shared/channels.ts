@@ -54,6 +54,11 @@ export interface AppState {
   cardOnLens: boolean
   /** Gemini requests sent this session (free-tier usage counter). */
   requestCount: number
+  lastCheckResult: string
+  lastCheckAt: number | null
+  heardWords: number
+  lastHeardAt: number | null
+  minNewWords: number
   /** New transcript words since the last suggestion check. */
   newWords: number
   startedAt: number | null
