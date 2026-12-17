@@ -8,6 +8,7 @@ export function App(): JSX.Element {
   const [intervalInput, setIntervalInput] = useState(40)
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [paceInput, setPaceInput] = useState<"fast" | "normal">("fast")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -20,6 +21,7 @@ export function App(): JSX.Element {
         setIntervalInput(next.intervalSec)
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
+        setPaceInput(next.pace)
       }
     })
     mentra.send("request-state", {})
@@ -44,6 +46,7 @@ export function App(): JSX.Element {
       intervalSec: intervalInput,
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
+      pace: paceInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -53,7 +56,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Wingman</h1>
-      <p className="muted small">v1.0.1 · things to say · watch bezel paging</p>
+      <p className="muted small">v1.1.0 · things to say · watch bezel paging</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {state.thinking ? " · thinking of something to say…" : ""}
@@ -255,6 +258,13 @@ export function App(): JSX.Element {
           showing reflows straight away.
         </p>
         <label>
+          Pace
+          <select value={paceInput} onChange={(e) => setPaceInput(e.target.value as "fast" | "normal")}>
+            <option value="fast">Fast — on a pause, every ~15s max (default)</option>
+            <option value="normal">Normal — slower, fewer requests</option>
+          </select>
+        </label>
+        <label>
           New ideas every
           <select
             value={intervalInput}
@@ -275,7 +285,7 @@ export function App(): JSX.Element {
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. While listening,
           the last ~500 words heard are sent to Google Gemini using your
-          key each time a card is made (only when at least 12 new words
+          key each time a card is made (only when at least 8 new words
           have been heard, or when you tap More ideas). Nothing is sent
           while paused, the transcript is never stored, and it is cleared
           when you stop — only the suggestion cards above are kept.

@@ -72,9 +72,9 @@ const DEFAULT_DENSITY: LensDensity = "dense"
 /** Lines in the G1 firmware text wall — card pages use all of them. */
 const LENS_LINES_PER_PAGE = 5
 /** Minimum new words of speech before an automatic suggestion check. */
-const MIN_NEW_WORDS = 12
+const MIN_NEW_WORDS = 8
 /** Words of recent transcript sent as context with each request. */
-const CONTEXT_WORDS = 500
+const CONTEXT_WORDS = 300
 /** Bezel command notifications are debounced so one turn can't skip pages. */
 const BEZEL_DEBOUNCE_MS = 250
 /** Seconds auto-paging pauses after a bezel page turn (at least). */
@@ -89,6 +89,7 @@ const STORAGE_KEYS = {
   intervalSec: "intervalSec",
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
+  pace: "pace",
   // Suggestion-card history only. There is deliberately no transcript
   // storage key: heard words are never persisted.
   cards: "lastCards",
@@ -101,13 +102,13 @@ SENSITIVITY — sit this one out: if the conversation seems private, personal, d
 Otherwise, suggest things the wearer could naturally say next to join in. Lines must sound like a real person talking, not a quiz show host, not a comedian doing a bit, and not try-hard: plain British English, short, warm, easy to say out loud exactly as written. No puns unless they fall out naturally, no "fun fact!" energy, no showing off, no lecturing, nothing that pretends the wearer knows more than they do. A good line opens the conversation up rather than closing it down.
 
 Reply in EXACTLY this plain-text format (no markdown, no extra lines):
-TOPIC: <what they are talking about, in brief, under 60 characters>
-SAY: <a genuine question that follows on from what was just said>
+TOPIC: <3-5 words only>
+SAY: <THE single best line to say next, under 70 characters>
 SAY: <a short observation or reaction a real person might chip in with>
 SAY: <optional third line: light humour, only if it comes naturally; omit rather than force it>
 KNOW: <one useful, accurate fact that adds something; if unsure, keep it general rather than inventing a number or date>
 
-Each SAY line under 90 characters. Do not repeat or rephrase suggestions already given in the previous suggestions list — offer something fresh, and if the topic has moved on, follow the new topic.
+Each SAY line under 80 characters, KNOW under 90. Be brief. Do not repeat or rephrase suggestions already given in the previous suggestions list — offer something fresh, and if the topic has moved on, follow the new topic.
 
 Previous suggestions already given (do not repeat these):
 `
@@ -187,6 +188,10 @@ registerMiniapp(async (session) => {
   let apiKey = ""
   let model = DEFAULT_MODEL
   let intervalSec = DEFAULT_INTERVAL_SEC
+  let pace: "fast" | "normal" = "fast"
+  let pauseTimer: ReturnType<typeof setTimeout> | null = null
+  let lastRequestAt = 0
+  let noCardRetryUsed = false
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
   /** True only while a card is within its on-lens display window. */
@@ -238,9 +243,13 @@ registerMiniapp(async (session) => {
   function refreshCardPages(): void {
     const card = currentCard()
     // Title is line 1 of page 1; pages fill the full 5-line wall.
-    cardPages = card
-      ? paginate(`${card.title}\n${card.body}`, lensWidth(), LENS_LINES_PER_PAGE)
-      : []
+    if (card && card.say.length > 0) {
+      const first = paginate(`${card.title}\nSay: ${card.say[0]}`, lensWidth(), LENS_LINES_PER_PAGE)
+      const restText = [...card.say.slice(1).map((l) => `Say: ${l}`), card.know ? `Know: ${card.know}` : ""].filter(Boolean).join("\n")
+      cardPages = restText ? [...first, ...paginate(restText, lensWidth(), LENS_LINES_PER_PAGE)] : first
+    } else {
+      cardPages = card ? paginate(`${card.title}\n${card.body}`, lensWidth(), LENS_LINES_PER_PAGE) : []
+    }
     page = Math.min(page, Math.max(cardPages.length - 1, 0))
   }
 
@@ -257,6 +266,7 @@ registerMiniapp(async (session) => {
       hasKey: apiKey.length > 0,
       model,
       intervalSec,
+      pace,
       cardShowSec,
       lensDensity,
       cardOnLens,
@@ -338,6 +348,7 @@ registerMiniapp(async (session) => {
       renderLens(header, error)
       return
     }
+    if (thinking && listening) { renderLens(header, "● thinking…"); return }
     const card = currentCard()
     if (cardOnLens && card && cardPages.length > 0) {
       // Card pages use the FULL 5-line wall: no separate header or
@@ -441,6 +452,7 @@ registerMiniapp(async (session) => {
       if (ALLOWED_CARD_SHOW.includes(storedCardShow)) {
         cardShowSec = storedCardShow
       }
+      if (stored[STORAGE_KEYS.pace] === "normal" || stored[STORAGE_KEYS.pace] === "fast") pace = stored[STORAGE_KEYS.pace] as "fast" | "normal"
       const storedDensity = stored[STORAGE_KEYS.lensDensity]
       if (
         storedDensity === "comfortable" ||
@@ -499,7 +511,7 @@ registerMiniapp(async (session) => {
     notice = ""
     hideCardFromLens()
     startedAt = Date.now()
-    nextCheckAt = Date.now() + 10000
+    nextCheckAt = Date.now() + (pace === "fast" ? 4000 : 10000)
     lastCheckResult = apiKey ? `Waiting for speech (0/${MIN_NEW_WORDS} words)` : "No Gemini key saved — paste it in Settings below"
     lastHeardAt = null
 
@@ -517,6 +529,12 @@ registerMiniapp(async (session) => {
         if (!thinking) lastCheckResult = newWords() >= MIN_NEW_WORDS ? "Enough speech heard — checking shortly" : `Waiting for more speech (${newWords()}/${MIN_NEW_WORDS} words)`
         pushState()
         if (!cardOnLens && !error) renderStatusLens()
+        // Fast trigger: a short pause after speech = moment to join in.
+        if (pauseTimer) clearTimeout(pauseTimer)
+        pauseTimer = setTimeout(() => {
+          pauseTimer = null
+          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? 12000 : 30000)) void requestCard(false)
+        }, pace === "fast" ? 2500 : 4000)
         // Heard words never go on the lens or the phone UI: they stay
         // in background memory until Stop clears them.
       } else {
@@ -602,20 +620,20 @@ registerMiniapp(async (session) => {
         "No Gemini API key saved yet. Paste your free key in Settings in the phone app — listening continues, but no cards until then."
       lastCheckResult = "No Gemini key saved — paste it in Settings below"
       lastCheckAt = Date.now()
-      nextCheckAt = Date.now() + intervalSec * 1000
+      nextCheckAt = Date.now() + 15000
       pushState()
       renderStatusLens()
       return
     }
 
     thinking = true
+    lastRequestAt = Date.now()
     lastCheckResult = "Asking Gemini for suggestions…"
     lastCheckAt = Date.now()
     error = ""
     notice = ""
     pushState()
-    // Don't overwrite a card still in its display window.
-    if (!cardOnLens) renderStatusLens()
+    renderStatusLens() // thinking replaces any stale card immediately
 
     const previous = cards
       .slice(0, 6)
@@ -625,7 +643,7 @@ registerMiniapp(async (session) => {
       CARD_PROMPT +
       (previous || "- (none yet)") +
       (force
-        ? "\n\nThe wearer just asked for more ideas: give fresh lines, different from the previous suggestions above."
+        ? "\n\nGive fresh lines unless the topic is genuinely sensitive/private. TV, radio, news, small talk and one person talking all count — find one natural line."
         : "") +
       "\n\nRecent conversation transcript:\n" +
       recentContext()
@@ -646,7 +664,7 @@ registerMiniapp(async (session) => {
         },
         body: JSON.stringify({
           contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0.7, maxOutputTokens: 640},
+          generationConfig: {temperature: 0.6, maxOutputTokens: 300},
         }),
       })
       // The background JSContext may not support AbortController reliably,
@@ -674,15 +692,23 @@ registerMiniapp(async (session) => {
       const text = extractGeminiText(parsed).trim()
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
-      nextCheckAt = Date.now() + intervalSec * 1000
+      nextCheckAt = Date.now() + (pace === "fast" ? 15000 : intervalSec * 1000)
 
       if (!text) {
         lastCheckResult = "Gemini returned an empty reply — will try again"
         notice = "Gemini returned an empty reply — still listening."
       } else if (text === "NO_CARD" || text.startsWith("NO_CARD")) {
+        if (!noCardRetryUsed && !force) {
+          noCardRetryUsed = true
+          coveredWords = Math.max(0, wordsAtRequest - MIN_NEW_WORDS)
+          lastCheckResult = "Sat out — retrying once, looser"
+          setTimeout(() => void requestCard(true), 150)
+        }
+        noCardRetryUsed = false
         lastCheckResult = "Checked — Gemini sat this one out (nothing to add / sensitive topic)"
         notice = "Nothing to add just now — still listening. Tap More ideas to force fresh lines."
       } else {
+        noCardRetryUsed = false
         lastCheckResult = "Suggestion card shown on lens"
         const card = parseCard(text)
         cards = [card, ...cards]
@@ -696,7 +722,7 @@ registerMiniapp(async (session) => {
       const httpStatus = (err as {httpStatus?: number})?.httpStatus
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
-        Date.now() + intervalSec * 1000 * (httpStatus === 429 ? 2 : 1)
+        Date.now() + (pace === "fast" ? 15000 : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
       lastCheckResult = httpStatus ? `Gemini error HTTP ${httpStatus}` : "Gemini request failed"
       lastCheckAt = Date.now()
       error =
@@ -807,11 +833,11 @@ registerMiniapp(async (session) => {
       // Not enough new speech yet — check again in a few seconds rather
       // than resetting the full interval, so a card follows soon after
       // the conversation picks up.
-      nextCheckAt = Date.now() + 5000
+      nextCheckAt = Date.now() + 2000
       return
     }
     void requestCard(false)
-  }, 5000)
+  }, 1000)
 
   // ---- paging -----------------------------------------------------------
 
@@ -950,12 +976,13 @@ registerMiniapp(async (session) => {
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-card", ({id}) => showCard(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace}) => {
     // An empty key field means "keep the stored key" so reopening Settings
     // and only changing the model never wipes the key.
     if (newKey.trim()) apiKey = newKey.trim()
     model = newModel.trim() || DEFAULT_MODEL
     if (ALLOWED_INTERVALS.includes(newInterval)) intervalSec = newInterval
+    if (newPace === "fast" || newPace === "normal") pace = newPace
     if (ALLOWED_CARD_SHOW.includes(newCardShow)) cardShowSec = newCardShow
     if (newDensity === "comfortable" || newDensity === "dense" || newDensity === "maximum") {
       lensDensity = newDensity
@@ -967,6 +994,7 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.intervalSec]: String(intervalSec),
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
+        [STORAGE_KEYS.pace]: pace,
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""
