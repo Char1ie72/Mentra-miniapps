@@ -1,0 +1,236 @@
+import {useEffect, useRef, useState, type JSX} from "react"
+import type {AppState, LensDensity} from "../shared/channels"
+
+export function App(): JSX.Element {
+  const [state, setState] = useState<AppState | null>(null)
+  const [apiKeyInput, setApiKeyInput] = useState("")
+  const [modelInput, setModelInput] = useState("")
+  const [cardShowInput, setCardShowInput] = useState(15)
+  const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [questionInput, setQuestionInput] = useState("")
+  const [settingsSaved, setSettingsSaved] = useState(false)
+  const settingsLoaded = useRef(false)
+
+  useEffect(() => {
+    const unsub = mentra.on("state", (next) => {
+      setState(next)
+      setModelInput((prev) => prev || next.model)
+      if (!settingsLoaded.current) {
+        settingsLoaded.current = true
+        setCardShowInput(next.cardShowSec)
+        setDensityInput(next.lensDensity)
+      }
+    })
+    mentra.send("request-state", {})
+    return unsub
+  }, [])
+
+  if (!state) {
+    return (
+      <div className="app">
+        <h1>Boris Lens</h1>
+        <p className="muted">Connecting to the glasses…</p>
+      </div>
+    )
+  }
+
+  const listening = state.listening
+
+  const saveSettings = () => {
+    mentra.send("save-settings", {
+      apiKey: apiKeyInput,
+      model: modelInput,
+      cardShowSec: cardShowInput,
+      lensDensity: densityInput,
+    })
+    setApiKeyInput("")
+    setSettingsSaved(true)
+    setTimeout(() => setSettingsSaved(false), 2500)
+  }
+
+  const askTyped = () => {
+    const q = questionInput.trim()
+    if (!q) return
+    mentra.send("ask-text", {question: q})
+    setQuestionInput("")
+  }
+
+  return (
+    <div className="app">
+      <h1>Boris Lens</h1>
+      <p className="muted small">v1.0.0 · ask out loud, answer on the lens</p>
+      <p className="status">
+        {listening ? "● Listening" : "Paused"}
+        {state.thinking ? " · Boris is thinking…" : ""}
+        {listening && state.startedAt
+          ? ` · since ${new Date(state.startedAt).toLocaleTimeString("en-GB")}`
+          : ""}
+      </p>
+      <p className="muted small">
+        Gemini requests this session: {state.requestCount} · one request
+        per question · answer pages show for {state.cardShowSec}s each,
+        auto-advancing, then auto-hide
+      </p>
+
+      <p className="notice">
+        Honest bit: this isn't literally Boris — he has no endpoint a
+        miniapp can call. Answers come from Gemini with a Boris persona,
+        using your free key. No access to your email, calendar or
+        messages; for those, ask the real Boris in the Muse app.
+      </p>
+
+      {!state.hasKey && (
+        <p className="notice">
+          Add your free Gemini API key in Settings below first — the same
+          key as Context Lens works. Stored only on this phone.
+        </p>
+      )}
+      {state.error && <p className="error">{state.error}</p>}
+      {state.notice && !state.error && <p className="muted">{state.notice}</p>}
+
+      <div className="row">
+        {!listening ? (
+          <button type="button" className="primary" onClick={() => mentra.send("start-listening", {})}>
+            ▶ Start listening
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={() => mentra.send("stop-listening", {})}>
+            ■ Stop listening
+          </button>
+        )}
+      </div>
+      <p className="muted small">
+        Start listening, ask your question out loud ("Boris, …" works,
+        but the name is optional), then pause — the pause sends it.
+        Follow-ups keep context, so "and in miles?" works. Turn your
+        Galaxy Watch bezel to page a long answer. It never listens by
+        itself.
+      </p>
+      {(state.pendingQuestion || state.interim) && (
+        <p className="muted">
+          Hearing: {state.pendingQuestion}
+          {state.interim ? ` ${state.interim}…` : ""}
+        </p>
+      )}
+      <p className="muted small">
+        Last glasses input: {state.lastInput
+          ? `${state.lastInput} at ${new Date(state.lastInputAt ?? 0).toLocaleTimeString("en-GB")}`
+          : "none yet"}
+      </p>
+      <p className="muted small">
+        Last bezel command: {state.lastBezelCommand
+          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
+          : "none yet — turn the watch bezel while an answer is on the lens"}
+        {state.hasNotificationPermission
+          ? ""
+          : " · notifications not allowed yet — allow them for Boris Lens in Mentra/Android settings, or the bezel can't reach it"}
+      </p>
+
+      <section>
+        <h2>Ask by typing</h2>
+        <label>
+          Question
+          <input
+            type="text"
+            placeholder="Type a question instead"
+            value={questionInput}
+            onChange={(e) => setQuestionInput(e.target.value)}
+          />
+        </label>
+        <div className="row">
+          <button type="button" disabled={state.thinking || !questionInput.trim()} onClick={askTyped}>
+            Ask Boris
+          </button>
+        </div>
+      </section>
+
+      {state.exchanges.length > 0 && (
+        <section>
+          <h2>Questions &amp; answers</h2>
+          {state.exchanges.map((ex) => (
+            <div key={ex.id} className={ex.id === state.currentExchangeId ? "card current" : "card"}>
+              <p className="card-title">
+                {ex.question}
+                {ex.id === state.currentExchangeId && state.answerOnLens ? " · on lens" : ""}{" "}
+                <span className="time">{new Date(ex.at).toLocaleTimeString("en-GB")}</span>
+              </p>
+              <p className="card-body">{ex.answer}</p>
+              <div className="row">
+                <button type="button" onClick={() => mentra.send("show-exchange", {id: ex.id})}>
+                  Show on lens
+                </button>
+                <button type="button" onClick={() => mentra.send("share-exchange", {id: ex.id})}>
+                  Share…
+                </button>
+                {ex.id === state.currentExchangeId && state.pageCount > 1 && (
+                  <>
+                    <button type="button" disabled={state.page === 0} onClick={() => mentra.send("prev-page", {})}>
+                      ‹ Lens page
+                    </button>
+                    <button type="button" disabled={state.page >= state.pageCount - 1} onClick={() => mentra.send("next-page", {})}>
+                      Lens page ›
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <section>
+        <h2>Settings</h2>
+        <label>
+          Gemini API key {state.hasKey ? "(saved on this phone)" : ""}
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder={state.hasKey ? "Leave blank to keep the saved key" : "Paste your free Gemini API key"}
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+          />
+        </label>
+        <label>
+          Gemini model
+          <input type="text" autoComplete="off" value={modelInput} onChange={(e) => setModelInput(e.target.value)} />
+        </label>
+        <label>
+          Seconds per answer page
+          <select value={cardShowInput} onChange={(e) => setCardShowInput(Number(e.target.value))}>
+            <option value={10}>10 seconds</option>
+            <option value={15}>15 seconds</option>
+            <option value={30}>30 seconds</option>
+            <option value={60}>60 seconds</option>
+          </select>
+        </label>
+        <label>
+          Lens text density
+          <select value={densityInput} onChange={(e) => setDensityInput(e.target.value as LensDensity)}>
+            <option value="comfortable">Comfortable — ~32 words/page</option>
+            <option value="dense">Dense — ~38 words/page (default)</option>
+            <option value="maximum">Maximum — ~43 words/page</option>
+          </select>
+        </label>
+        <div className="row">
+          <button type="button" className="primary" onClick={saveSettings}>
+            Save settings
+          </button>
+          {settingsSaved && <span className="muted">Saved ✓</span>}
+        </div>
+        <p className="muted small">
+          Get a free key at aistudio.google.com/apikey. Each question is
+          one Gemini request, sent with the last few exchanges for
+          follow-up context. Nothing is sent while paused.
+        </p>
+      </section>
+
+      {state.exchanges.length > 0 && (
+        <div className="row">
+          <button type="button" className="danger" onClick={() => mentra.send("clear-all", {})}>
+            Clear history
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

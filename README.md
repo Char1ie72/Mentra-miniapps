@@ -15,6 +15,9 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
 - **Sat Nav** — driving directions on the lens, one instruction at a time (arrow, distance, turn, ETA, miles left, speed). Set the destination on the phone before driving; watch bezel previews turns. OpenStreetMap search + OSRM routing, no API key, no live traffic.
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/sat-nav/
 
+- **Boris Lens** — ask a question out loud, brief answer on the lens. Gemini with a Boris persona using your own free key (not literally Boris; no email/calendar access). Watch bezel pages long answers.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/boris-lens/
+
 Anyone with the URL can install these. No API keys or secrets are included.
 
 Published 17 December 2026.
