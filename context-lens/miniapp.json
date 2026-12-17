@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Listens (only when you start it) and shows deeper-info cards about what is being discussed on your glasses lens. Turn your Galaxy Watch bezel to page through a card. Uses your own free Gemini API key.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows listening status and deeper-info cards on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Hears the conversation through the glasses microphone, only while you have listening switched on.",
+      "level": "REQUIRED",
+      "type": "MICROPHONE"
+    },
+    {
+      "description": "Optional glasses input if Mentra delivers it; controls are phone-based (Start/Stop, Deepen now, Show on lens) and card paging is by Galaxy Watch bezel.",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Context Lens",
+  "packageName": "io.github.char1ie72.context_lens",
+  "permissions": [
+    {
+      "description": "Transcribes the conversation while listening is on, so deeper-info cards can be generated about what is being discussed.",
+      "required": true,
+      "type": "MICROPHONE"
+    },
+    {
+      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through a card on the lens from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.1.0"
+}

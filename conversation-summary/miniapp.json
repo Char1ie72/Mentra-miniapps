@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Listens to a conversation on your glasses and gives an AI overview at the end (summary, key points, decisions, action items). Uses your own free Gemini API key.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows listening status, live captions and the summary on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Hears the conversation through the glasses microphone.",
+      "level": "REQUIRED",
+      "type": "MICROPHONE"
+    },
+    {
+      "description": "Temple taps start/end and page the summary (single tap next, long press fresh conversation).",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Conversation Summary",
+  "packageName": "io.github.char1ie72.conversation_summary",
+  "permissions": [
+    {
+      "description": "Transcribes the conversation so it can be summarised when you end it.",
+      "required": true,
+      "type": "MICROPHONE"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "0.1.3"
+}

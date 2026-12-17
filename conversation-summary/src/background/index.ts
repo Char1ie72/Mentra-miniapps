@@ -1,0 +1,526 @@
+/**
+ * Conversation Summary — background JSContext entry point.
+ *
+ * Owns all glasses logic: transcription subscription, lens rendering,
+ * local storage, and the Gemini summary request. The phone UI only sends
+ * commands and renders the state pushed back over the channel bus.
+ *
+ * Privacy: the transcript stays on the phone until the user ends the
+ * conversation, at which point it is sent to Google's Gemini API using the
+ * user's own API key (entered in the phone UI, stored in session.storage,
+ * never bundled with the app).
+ */
+
+import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
+import "../shared/channels"
+import type {
+  AppState,
+  AppStatus,
+  Channels,
+  TranscriptLine,
+} from "../shared/channels"
+
+const DEFAULT_MODEL = "gemini-3.5-flash-lite"
+const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
+// double_tap is Mentra's host screen-off gesture on the G1 and cannot be
+// overridden via this SDK, so it is recorded in the diagnostic but unused.
+const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
+const STORAGE_KEYS = {
+  apiKey: "geminiApiKey",
+  model: "geminiModel",
+  transcript: "lastTranscript",
+  summary: "lastSummary",
+} as const
+
+const SUMMARY_PROMPT = `You are summarising a conversation transcript captured by smart glasses.
+The transcript may contain recognition errors; infer sensibly and do not invent facts.
+Write in British English, plain text only (no markdown headings or bold), in exactly this shape:
+
+Overview
+<2-4 sentences: what the conversation was about and how it ended>
+
+Key points
+- <point>
+- <point>
+
+Decisions
+- <decision, or "None recorded">
+
+Action items
+- <who does what, with any date mentioned, or "None recorded">
+
+Names and dates
+- <name or date mentioned and why it matters, or "None recorded">
+
+Keep it concise enough to read on a small glasses display. Transcript follows.
+
+`
+
+/** Wrap text to a fixed character width for the lens. */
+function wrapText(text: string, width: number): string[] {
+  const out: string[] = []
+  for (const paragraph of text.split("\n")) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean)
+    if (words.length === 0) {
+      out.push("")
+      continue
+    }
+    let line = ""
+    for (const word of words) {
+      if (line.length === 0) {
+        line = word
+      } else if (line.length + 1 + word.length <= width) {
+        line += " " + word
+      } else {
+        out.push(line)
+        line = word
+      }
+      // Very long single words: hard-split so nothing is clipped away.
+      while (line.length > width) {
+        out.push(line.slice(0, width))
+        line = line.slice(width)
+      }
+    }
+    if (line) out.push(line)
+  }
+  return out
+}
+
+function paginate(text: string, width: number, linesPerPage: number): string[] {
+  const lines = wrapText(text, width)
+  const pages: string[] = []
+  for (let i = 0; i < lines.length; i += linesPerPage) {
+    pages.push(lines.slice(i, i + linesPerPage).join("\n"))
+  }
+  return pages.length > 0 ? pages : [""]
+}
+
+registerMiniapp(async (session) => {
+  // The session's UI bus is untyped by default; bind it to our registry.
+  const ui = session.ui as unknown as UIModule<Channels>
+  let status: AppStatus = "idle"
+  let lines: TranscriptLine[] = []
+  let interim = ""
+  let summary = ""
+  let error = ""
+  let apiKey = ""
+  let model = DEFAULT_MODEL
+  let startedAt: number | null = null
+  let page = 0
+  let summaryPages: string[] = []
+  let unsubscribeTranscription: (() => void) | null = null
+  let lastLensRenderAt = 0
+  let lastInput: string | null = null
+  let lastInputAt: number | null = null
+
+  // ---- state push -------------------------------------------------------
+
+  function snapshot(): AppState {
+    return {
+      status,
+      lines,
+      interim,
+      summary,
+      error,
+      hasKey: apiKey.length > 0,
+      model,
+      startedAt,
+      page,
+      pageCount: Math.max(summaryPages.length, 1),
+      lastInput,
+      lastInputAt,
+    }
+  }
+
+  function pushState(): void {
+    ui.send("state", snapshot())
+  }
+
+  // ---- lens rendering ---------------------------------------------------
+
+  function canvas(): {w: number; h: number} {
+    const d = session.capabilities?.display
+    return {w: d?.width ?? 576, h: d?.height ?? 288}
+  }
+
+  function renderLens(title: string, body: string): void {
+    const {w, h} = canvas()
+    const titleH = Math.round(h * 0.18)
+    void session.display.render([
+      {
+        type: "text",
+        id: "title",
+        box: {x: 0, y: 0, w, h: titleH},
+        text: title,
+      },
+      {
+        type: "text",
+        id: "body",
+        box: {x: 0, y: titleH, w, h: h - titleH},
+        text: body,
+        style: {overflow: "ellipsis", breakMode: "word"},
+      },
+    ])
+  }
+
+  function renderStatusLens(): void {
+    if (status === "listening") {
+      const latest = interim || lines[lines.length - 1]?.text || "Listening…"
+      renderLens(`● Listening (${lines.length} lines)`, latest)
+    } else if (status === "summarising") {
+      renderLens("Summarising…", "Sending transcript to Gemini.")
+    } else if (status === "done" && summaryPages.length > 0) {
+      renderLens(
+        `Summary ${page + 1}/${summaryPages.length}`,
+        summaryPages[page] ?? "",
+      )
+    } else if (status === "error") {
+      renderLens("Something went wrong", error || "See the phone app.")
+    } else {
+      renderLens(
+        "Conversation Summary",
+        apiKey
+          ? "Tap a temple or tap Start on your phone."
+          : "Add your Gemini API key in the phone app first.",
+      )
+    }
+  }
+
+  /** Throttle interim-caption lens updates so we don't flood the display. */
+  function renderStatusLensThrottled(): void {
+    const now = Date.now()
+    if (now - lastLensRenderAt < 600) return
+    lastLensRenderAt = now
+    renderStatusLens()
+  }
+
+  // ---- persistence ------------------------------------------------------
+
+  async function persistTranscriptAndSummary(): Promise<void> {
+    try {
+      await session.storage.setMultiple({
+        [STORAGE_KEYS.transcript]: JSON.stringify(lines),
+        [STORAGE_KEYS.summary]: summary,
+      })
+    } catch {
+      // Storage is best-effort; the in-memory state still works.
+    }
+  }
+
+  async function hydrate(): Promise<void> {
+    try {
+      const stored = await session.storage.getAll()
+      apiKey = stored[STORAGE_KEYS.apiKey] ?? ""
+      model = stored[STORAGE_KEYS.model] || DEFAULT_MODEL
+      const rawTranscript = stored[STORAGE_KEYS.transcript]
+      if (rawTranscript) {
+        const parsed: unknown = JSON.parse(rawTranscript)
+        if (Array.isArray(parsed)) {
+          lines = parsed.filter(
+            (l): l is TranscriptLine =>
+              typeof l === "object" &&
+              l !== null &&
+              typeof (l as TranscriptLine).text === "string",
+          )
+        }
+      }
+      summary = stored[STORAGE_KEYS.summary] ?? ""
+      if (summary) {
+        summaryPages = paginate(summary, 38, 6)
+        status = "done"
+      }
+    } catch {
+      // First run / unreadable storage: start clean.
+    }
+    pushState()
+    renderStatusLens()
+  }
+
+  // ---- listening --------------------------------------------------------
+
+  function startListening(): void {
+    if (status === "listening" || status === "summarising") return
+    lines = []
+    interim = ""
+    summary = ""
+    summaryPages = []
+    page = 0
+    error = ""
+    startedAt = Date.now()
+    status = "listening"
+
+    unsubscribeTranscription = session.transcription.on((data) => {
+      const text = data.text.trim()
+      if (!text) return
+      if (data.isFinal) {
+        const last = lines[lines.length - 1]
+        // Guard against the same final line being delivered twice.
+        if (!last || last.text !== text) {
+          lines.push({at: Date.now(), text, language: data.language})
+        }
+        interim = ""
+        pushState()
+        renderStatusLens()
+      } else {
+        interim = text
+        pushState()
+        renderStatusLensThrottled()
+      }
+    })
+
+    pushState()
+    renderStatusLens()
+  }
+
+  function stopTranscription(): void {
+    if (unsubscribeTranscription) {
+      unsubscribeTranscription()
+      unsubscribeTranscription = null
+    }
+    interim = ""
+  }
+
+  // ---- Gemini summary ---------------------------------------------------
+
+  async function summarise(): Promise<void> {
+    if (status === "summarising") return
+    stopTranscription()
+
+    if (lines.length === 0) {
+      status = "error"
+      error = "Nothing was transcribed, so there is nothing to summarise. Check the glasses microphone and try again."
+      pushState()
+      renderStatusLens()
+      return
+    }
+    if (!apiKey) {
+      status = "error"
+      error = "No Gemini API key saved yet. Paste your free key in Settings below, then tap Summarise again — your transcript is kept."
+      await persistTranscriptAndSummary()
+      pushState()
+      renderStatusLens()
+      return
+    }
+
+    status = "summarising"
+    error = ""
+    pushState()
+    renderStatusLens()
+    await persistTranscriptAndSummary()
+
+    const transcriptText = lines
+      .map((l) => `[${new Date(l.at).toLocaleTimeString("en-GB")}] ${l.text}`)
+      .join("\n")
+
+    try {
+      const url =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) +
+        ":generateContent"
+      const request = fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{parts: [{text: SUMMARY_PROMPT + transcriptText}]}],
+          generationConfig: {temperature: 0.3, maxOutputTokens: 1024},
+        }),
+      })
+      // The background JSContext may not support AbortController reliably,
+      // so race the request against a plain timer instead.
+      const response = await Promise.race([
+        request,
+        new Promise<never>((_resolve, reject) =>
+          setTimeout(() => reject(new Error("timeout")), 60_000),
+        ),
+      ])
+
+      const bodyText = await response.text()
+      if (!response.ok) {
+        throw new Error(geminiErrorMessage(response.status, bodyText))
+      }
+
+      const parsed: unknown = JSON.parse(bodyText)
+      const text = extractGeminiText(parsed)
+      if (!text) {
+        throw new Error("Gemini replied without any summary text. Try Summarise again.")
+      }
+
+      summary = text.trim()
+      summaryPages = paginate(summary, 38, 6)
+      page = 0
+      status = "done"
+      await persistTranscriptAndSummary()
+    } catch (err) {
+      status = "error"
+      error =
+        err instanceof Error && err.message === "timeout"
+          ? "Gemini took too long to reply. Your transcript is kept — tap Summarise again."
+          : err instanceof Error
+            ? err.message
+            : "Could not reach Gemini. Check the phone's internet connection, then tap Summarise again."
+    }
+    pushState()
+    renderStatusLens()
+  }
+
+  function geminiErrorMessage(httpStatus: number, bodyText: string): string {
+    let detail = ""
+    try {
+      const parsed = JSON.parse(bodyText) as {
+        error?: {message?: string; status?: string}
+      }
+      detail = parsed.error?.message ?? ""
+    } catch {
+      detail = bodyText.slice(0, 200)
+    }
+    if (httpStatus === 429) {
+      return "Gemini free-tier limit reached for now (rate limit). Wait a minute and tap Summarise again — your transcript is kept."
+    }
+    if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403) {
+      return `Gemini rejected the request (${httpStatus}). Check your API key in Settings is correct and complete. ${detail}`.trim()
+    }
+    if (httpStatus === 404) {
+      return `Gemini could not find the model "${model}" (404). Check the model name in Settings — ${DEFAULT_MODEL} is the free default.`
+    }
+    return `Gemini error ${httpStatus}. ${detail} Your transcript is kept — tap Summarise again.`.trim()
+  }
+
+  function extractGeminiText(parsed: unknown): string {
+    if (typeof parsed !== "object" || parsed === null) return ""
+    const candidates = (parsed as {candidates?: unknown}).candidates
+    if (!Array.isArray(candidates) || candidates.length === 0) return ""
+    const content = (candidates[0] as {content?: {parts?: unknown}})?.content
+    const parts = content?.parts
+    if (!Array.isArray(parts)) return ""
+    return parts
+      .map((p) =>
+        typeof p === "object" && p !== null && typeof (p as {text?: unknown}).text === "string"
+          ? ((p as {text: string}).text)
+          : "",
+      )
+      .join("")
+  }
+
+  // ---- paging -----------------------------------------------------------
+
+  function setPage(next: number): void {
+    if (summaryPages.length === 0) return
+    page = Math.min(Math.max(next, 0), summaryPages.length - 1)
+    pushState()
+    renderStatusLens()
+  }
+
+  // ---- glasses input ----------------------------------------------------
+  // The G1 has no physical button — temple touchpads only — so taps are
+  // the primary input: single tap acts like a short press (start
+  // listening / stop & summarise / next summary page), long press starts
+  // a fresh conversation, and swipes page the summary.
+  // Subscribe unfiltered; unknown kinds still show in the phone-UI
+  // diagnostic so we can see exactly what Mentra delivers.
+
+  function recordInput(kind: string): void {
+    lastInput = kind
+    lastInputAt = Date.now()
+  }
+
+  function shortPressAction(): void {
+    if (status === "listening") {
+      void summarise()
+    } else if (status === "done" && page < summaryPages.length - 1) {
+      setPage(page + 1)
+    } else if (status !== "summarising") {
+      startListening()
+    }
+  }
+
+  function longPressAction(): void {
+    if (status !== "summarising") startListening()
+  }
+
+  session.input.onTouch((data) => {
+    recordInput(data.kind)
+    if (data.kind === "single_tap") {
+      shortPressAction()
+    } else if (data.kind === "long_press") {
+      longPressAction()
+    } else if (NEXT_GESTURES.has(data.kind)) {
+      if (status === "done") setPage(page + 1)
+      else pushState()
+    } else if (PREV_GESTURES.has(data.kind)) {
+      if (status === "done") setPage(page - 1)
+      else pushState()
+    } else {
+      pushState() // surface the unknown kind in the diagnostic line
+    }
+  })
+
+  // Kept for glasses that do have a physical button.
+  session.input.onButtonPress((data) => {
+    recordInput(data.pressType === "long" ? "button_long" : "button_short")
+    if (data.pressType === "long") longPressAction()
+    else shortPressAction()
+  })
+
+  // ---- phone UI commands ------------------------------------------------
+
+  ui.onOpen(() => {
+    pushState()
+  })
+  ui.on("request-state", () => pushState())
+  ui.on("start-listening", () => startListening())
+  ui.on("stop-and-summarise", () => void summarise())
+  ui.on("summarise-again", () => void summarise())
+  ui.on("next-page", () => setPage(page + 1))
+  ui.on("prev-page", () => setPage(page - 1))
+
+  ui.on("save-settings", ({apiKey: newKey, model: newModel}) => {
+    // An empty key field means "keep the stored key" so reopening Settings
+    // and only changing the model never wipes the key.
+    if (newKey.trim()) apiKey = newKey.trim()
+    model = newModel.trim() || DEFAULT_MODEL
+    void session.storage
+      .setMultiple({
+        [STORAGE_KEYS.apiKey]: apiKey,
+        [STORAGE_KEYS.model]: model,
+      })
+      .catch(() => undefined)
+    if (status === "error" && apiKey) {
+      status = summary ? "done" : "idle"
+      error = ""
+    }
+    pushState()
+    renderStatusLens()
+  })
+
+  ui.on("clear-all", () => {
+    stopTranscription()
+    lines = []
+    interim = ""
+    summary = ""
+    summaryPages = []
+    page = 0
+    error = ""
+    startedAt = null
+    status = "idle"
+    void persistTranscriptAndSummary()
+    pushState()
+    renderStatusLens()
+  })
+
+  ui.on("share-summary", () => {
+    if (!summary) return
+    void session.system
+      .share({title: "Conversation summary", text: summary})
+      .catch(() => undefined)
+  })
+
+  ui.on("copy-summary", () => {
+    if (!summary) return
+    void session.system.copyToClipboard(summary).catch(() => undefined)
+  })
+
+  await hydrate()
+})

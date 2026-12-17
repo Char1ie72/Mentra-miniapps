@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets on your glasses, with a target guide and phone-compass experiment.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows tonight, cloud forecast and target pages on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Temple taps page the lens (single tap next, long press refresh, triple tap auto-page); pages also auto-advance.",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Astro Assistant 2",
+  "packageName": "io.github.char1ie72.astro_assistant",
+  "permissions": [
+    {
+      "description": "Uses phone GPS and compass heading for sky calculations and the local cloud forecast.",
+      "required": true,
+      "type": "LOCATION"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.0.0"
+}

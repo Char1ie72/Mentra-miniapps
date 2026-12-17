@@ -4,6 +4,12 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
 
 - **Watch Scroll Test** — scroll text on the G1 lens with a Galaxy Watch rotating bezel (via the G1 Bezel phone/watch apps).
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/watch-scroll/
+- **Context Lens** — listens (only when started) and shows deeper-info cards about the conversation on the lens. Uses your own free Gemini API key, entered in the app's Settings on your phone.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/context-lens/
+- **Astro Assistant 2** — tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets, with a target guide.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/astro/
+- **Conversation Summary** — listens to a conversation and gives an AI overview at the end. Uses your own free Gemini API key, entered in the app's Settings on your phone.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/conversation-summary/
 
 Anyone with the URL can install these. No API keys or secrets are included.
 

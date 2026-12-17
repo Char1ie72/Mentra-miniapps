@@ -1,0 +1,95 @@
+/**
+ * Typed channel registry — single source of truth for messages between the
+ * background JSContext (glasses logic) and the UI WebView (phone screen).
+ */
+
+export interface TranscriptLine {
+  /** Unix ms when the final line arrived. */
+  at: number
+  text: string
+  language?: string
+}
+
+export interface InfoCard {
+  id: number
+  /** Unix ms when the card arrived. */
+  at: number
+  title: string
+  body: string
+}
+
+/** How much card text is packed onto each lens page (wrap width). */
+export type LensDensity = "comfortable" | "dense" | "maximum"
+
+export interface AppState {
+  /** True only while the user has explicitly switched listening on. */
+  listening: boolean
+  /** True while a Gemini card request is in flight. */
+  thinking: boolean
+  lines: TranscriptLine[]
+  interim: string
+  /** Newest first. */
+  cards: InfoCard[]
+  currentCardId: number | null
+  error: string
+  /** Short status note, e.g. "Nothing worth expanding yet." */
+  notice: string
+  /** True when a Gemini key is stored on the phone. The key itself is
+   *  never sent back to the UI layer. */
+  hasKey: boolean
+  model: string
+  /** Seconds between automatic card checks while listening. */
+  intervalSec: number
+  /** Seconds each card page stays on the lens before auto-advancing
+   *  to the next page (card auto-hides after the last page). */
+  cardShowSec: number
+  /** Lens text density for card pages: comfortable (38 chars/line),
+   *  dense (46, default) or maximum (52). */
+  lensDensity: LensDensity
+  /** True while the current card is actually showing on the lens
+   *  (false once it has auto-hidden back to the listening indicator). */
+  cardOnLens: boolean
+  /** Gemini requests sent this session (free-tier usage counter). */
+  requestCount: number
+  /** New transcript words since the last card check. */
+  newWords: number
+  startedAt: number | null
+  page: number
+  pageCount: number
+  /** Diagnostic: last raw glasses input kind, verbatim, or null. */
+  lastInput: string | null
+  lastInputAt: number | null
+  /** Diagnostic: last Galaxy Watch bezel command accepted via the
+   *  G1 Bezel phone companion's silent notifications, or null. */
+  lastBezelCommand: "next" | "prev" | "top" | null
+  lastBezelAt: number | null
+  /** Bezel commands accepted this session (after dedupe/debounce). */
+  bezelCount: number
+  /** What the last bezel command did, e.g. "page 2/4" or
+   *  "no card on lens". Empty until the first command. */
+  bezelNote: string
+  /** Whether Mentra has granted this miniapp notification access. */
+  hasNotificationPermission: boolean
+}
+
+export interface Channels {
+  // WebView → background
+  "request-state": Record<string, never>
+  "start-listening": Record<string, never>
+  "stop-listening": Record<string, never>
+  "deepen-now": Record<string, never>
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity}
+  "clear-all": Record<string, never>
+  "show-card": {id: number}
+  "share-card": {id: number}
+  "next-page": Record<string, never>
+  "prev-page": Record<string, never>
+
+  // background → WebView
+  "state": AppState
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var mentra: import("@mentra/miniapp/ui").MentraTyped<Channels>
+}
