@@ -1,0 +1,310 @@
+import {useEffect, useRef, useState, type JSX} from "react"
+import type {AppState, LensDensity} from "../shared/channels"
+
+export function App(): JSX.Element {
+  const [state, setState] = useState<AppState | null>(null)
+  const [apiKeyInput, setApiKeyInput] = useState("")
+  const [modelInput, setModelInput] = useState("")
+  const [intervalInput, setIntervalInput] = useState(45)
+  const [cardShowInput, setCardShowInput] = useState(15)
+  const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [settingsSaved, setSettingsSaved] = useState(false)
+  const settingsLoaded = useRef(false)
+
+  useEffect(() => {
+    const unsub = mentra.on("state", (next) => {
+      setState(next)
+      setModelInput((prev) => prev || next.model)
+      if (!settingsLoaded.current) {
+        settingsLoaded.current = true
+        setIntervalInput(next.intervalSec)
+        setCardShowInput(next.cardShowSec)
+        setDensityInput(next.lensDensity)
+      }
+    })
+    mentra.send("request-state", {})
+    return unsub
+  }, [])
+
+  if (!state) {
+    return (
+      <div className="app">
+        <h1>Fact Check Lens</h1>
+        <p className="muted">Connecting to the glasses…</p>
+      </div>
+    )
+  }
+
+  const listening = state.listening
+  const hasTranscript = state.lines.length > 0
+
+  const saveSettings = () => {
+    mentra.send("save-settings", {
+      apiKey: apiKeyInput,
+      model: modelInput,
+      intervalSec: intervalInput,
+      cardShowSec: cardShowInput,
+      lensDensity: densityInput,
+    })
+    setApiKeyInput("")
+    setSettingsSaved(true)
+    setTimeout(() => setSettingsSaved(false), 2500)
+  }
+
+  return (
+    <div className="app">
+      <h1>Fact Check Lens</h1>
+      <p className="muted small">v1.0.0 · balanced verdicts · watch bezel paging</p>
+      <p className="status">
+        {listening ? "● Listening" : "Paused"}
+        {state.thinking ? " · checking a claim…" : ""}
+        {listening && state.startedAt
+          ? ` · since ${new Date(state.startedAt).toLocaleTimeString("en-GB")}`
+          : ""}
+      </p>
+      <p className="muted small">
+        Gemini requests this session: {state.requestCount} · new speech
+        since last check: {state.newWords} words · checks every{" "}
+        {state.intervalSec}s while listening · card pages show on the
+        lens for {state.cardShowSec}s each, auto-advancing, then the
+        card auto-hides
+      </p>
+
+      {!state.hasKey && (
+        <p className="notice">
+          Add your free Gemini API key in Settings below before your first
+          check. The same key as Conversation Summary can be reused. The key
+          is stored only on this phone.
+        </p>
+      )}
+      {state.error && <p className="error">{state.error}</p>}
+      {state.notice && !state.error && <p className="muted">{state.notice}</p>}
+
+      <div className="row">
+        {!listening ? (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => mentra.send("start-listening", {})}
+          >
+            ▶ Start listening
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => mentra.send("stop-listening", {})}
+          >
+            ■ Stop listening
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!listening || state.thinking}
+          onClick={() => mentra.send("check-now", {})}
+        >
+          Check now
+        </button>
+      </div>
+      <p className="muted small">
+        Fact Check Lens only listens while switched on — it never starts by
+        itself. Controls are here on your phone: Start/Stop listening,
+        Check now, and Show on lens on any card below. The lens only
+        ever shows a listening/paused indicator or a card (card pages
+        turn by themselves every {state.cardShowSec} seconds, then the
+        card disappears) — the transcript
+        below stays on your phone. While a card is on the lens, turning
+        your Galaxy Watch bezel turns its pages (auto-turning pauses
+        briefly after a bezel turn). Temple taps may not be delivered by
+        Mentra on the G1, so they are not relied on; the diagnostic lines
+        below show what arrives. (Double tap remains Mentra's
+        screen-off gesture.)
+      </p>
+      <p className="muted small">
+        Each check shows the claim, a verdict (True to False, or
+        Unverified opinion), why, and the other view stated fairly.
+        Gemini has no live browsing here, so treat cards as a prompt to
+        check — especially for breaking news.
+      </p>
+      <p className="muted small">
+        Last glasses input: {state.lastInput
+          ? `${state.lastInput} at ${new Date(state.lastInputAt ?? 0).toLocaleTimeString("en-GB")}`
+          : "none yet"}
+      </p>
+      <p className="muted small">
+        Last bezel command: {state.lastBezelCommand
+          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
+          : "none yet — turn the watch bezel while a card is on the lens"}
+        {state.hasNotificationPermission
+          ? ""
+          : " · notifications not allowed yet — allow them for Fact Check Lens in Mentra/Android settings, or the bezel can't reach it"}
+      </p>
+
+      {state.cards.length > 0 && (
+        <section>
+          <h2>Fact checks</h2>
+          {state.cards.map((card) => (
+            <div
+              key={card.id}
+              className={
+                card.id === state.currentCardId ? "card current" : "card"
+              }
+            >
+              <p className="card-title">
+                {card.title}
+                {card.id === state.currentCardId && state.cardOnLens
+                  ? " · on lens"
+                  : ""}{" "}
+                <span className="time">
+                  {new Date(card.at).toLocaleTimeString("en-GB")} ·{" "}
+                  {card.body.split(/\s+/).filter(Boolean).length} words
+                </span>
+              </p>
+              <p className="card-body">{card.body}</p>
+              <div className="row">
+                <button
+                  type="button"
+                  onClick={() => mentra.send("show-card", {id: card.id})}
+                >
+                  Show on lens
+                </button>
+                <button
+                  type="button"
+                  onClick={() => mentra.send("share-card", {id: card.id})}
+                >
+                  Share…
+                </button>
+                {card.id === state.currentCardId && state.pageCount > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={state.page === 0}
+                      onClick={() => mentra.send("prev-page", {})}
+                    >
+                      ‹ Lens page
+                    </button>
+                    <button
+                      type="button"
+                      disabled={state.page >= state.pageCount - 1}
+                      onClick={() => mentra.send("next-page", {})}
+                    >
+                      Lens page ›
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {(hasTranscript || state.interim) && (
+        <section>
+          <h2>Transcript</h2>
+          <div className="transcript">
+            {state.lines.map((line, i) => (
+              <p key={i}>
+                <span className="time">
+                  {new Date(line.at).toLocaleTimeString("en-GB")}
+                </span>{" "}
+                {line.text}
+              </p>
+            ))}
+            {state.interim && <p className="interim">{state.interim}…</p>}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2>Settings</h2>
+        <label>
+          Gemini API key {state.hasKey ? "(saved on this phone)" : ""}
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder={
+              state.hasKey
+                ? "Leave blank to keep the saved key"
+                : "Paste your free Gemini API key"
+            }
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+          />
+        </label>
+        <label>
+          Gemini model
+          <input
+            type="text"
+            autoComplete="off"
+            value={modelInput}
+            onChange={(e) => setModelInput(e.target.value)}
+          />
+        </label>
+        <label>
+          Seconds per card page
+          <select
+            value={cardShowInput}
+            onChange={(e) => setCardShowInput(Number(e.target.value))}
+          >
+            <option value={10}>10 seconds</option>
+            <option value={15}>15 seconds</option>
+            <option value={30}>30 seconds</option>
+            <option value={60}>60 seconds</option>
+          </select>
+        </label>
+        <label>
+          Lens text density
+          <select
+            value={densityInput}
+            onChange={(e) => setDensityInput(e.target.value as LensDensity)}
+          >
+            <option value="comfortable">Comfortable — ~32 words/page</option>
+            <option value="dense">Dense — ~38 words/page (default)</option>
+            <option value="maximum">Maximum — ~43 words/page</option>
+          </select>
+        </label>
+        <p className="muted small">
+          Card pages fill the glasses' full 5-line display. Denser
+          settings pack more words on each page; the font size itself
+          can't be changed on the G1. If lines get cut off on the
+          glasses, step down a density and save — a card currently
+          showing reflows straight away.
+        </p>
+        <label>
+          Check for a claim every
+          <select
+            value={intervalInput}
+            onChange={(e) => setIntervalInput(Number(e.target.value))}
+          >
+            <option value={30}>30 seconds</option>
+            <option value={45}>45 seconds</option>
+            <option value={60}>60 seconds</option>
+            <option value={90}>90 seconds</option>
+          </select>
+        </label>
+        <div className="row">
+          <button type="button" className="primary" onClick={saveSettings}>
+            Save settings
+          </button>
+          {settingsSaved && <span className="muted">Saved ✓</span>}
+        </div>
+        <p className="muted small">
+          Get a free key at aistudio.google.com/apikey. While listening,
+          chunks of the transcript (the last ~800 words) are sent to Google
+          Gemini using your key each time a card is checked. Nothing is
+          sent while paused. Shorter intervals mean more requests against
+          your free-tier allowance. Verdicts come from Gemini's knowledge only — no live browsing —
+          so recent events may come back unverified. Each check is one request.
+        </p>
+      </section>
+
+      {(hasTranscript || state.cards.length > 0) && (
+        <div className="row">
+          <button type="button" className="danger" onClick={() => mentra.send("clear-all", {})}>
+            Clear transcript &amp; checks
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
