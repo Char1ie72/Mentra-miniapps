@@ -6,3 +6,5 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/mentra-miniapps/watch-scroll/
 
 Anyone with the URL can install these. No API keys or secrets are included.
+
+Published 17 December 2026.
