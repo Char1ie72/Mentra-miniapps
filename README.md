@@ -18,6 +18,9 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
 - **Boris Lens** — ask a question out loud, brief answer on the lens. Gemini with a Boris persona using your own free key (not literally Boris; no email/calendar access). Watch bezel pages long answers.
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/boris-lens/
 
+- **Karaoke Lens** — search a song, tap Start as the music starts, current lyric line big on the lens with the next line below, advancing in time. Synced lyrics from LRCLIB (free, no key), paste-your-own fallback, watch bezel nudges lines.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/karaoke-lens/
+
 Anyone with the URL can install these. No API keys or secrets are included.
 
 Published 17 December 2026.
