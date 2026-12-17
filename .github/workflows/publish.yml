@@ -18,16 +18,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Pack all miniapps
         run: |
-          for app in watch-scroll context-lens astro conversation-summary translator; do
+          for app in watch-scroll context-lens astro conversation-summary translator sat-nav; do
             echo "Packing $app"
             (cd "$app" && base64 -d icon.png.b64 > icon.png && bun install && bun x @mentra/cli@dev pack)
           done
       - name: Assemble site
         run: |
-          for app in watch-scroll context-lens astro conversation-summary translator; do
+          for app in watch-scroll context-lens astro conversation-summary translator sat-nav; do
             mkdir -p "_site/$app"
             cp "$app/build/miniapp.json" "$app"/build/*.zip "$app/build/icon.png" "_site/$app/"
           done
+          printf '<!doctype html><title>Mentra miniapps</title><h1>Mentra miniapps</h1><ul><li><a href="watch-scroll/">Watch Scroll Test</a></li><li><a href="context-lens/">Context Lens</a></li><li><a href="astro/">Astro Assistant 2</a></li><li><a href="conversation-summary/">Conversation Summary</a></li><li><a href="translator/">Translator</a></li><li><a href="sat-nav/">Sat Nav</a></li></ul>\n' > _site/index.html
       - uses: actions/configure-pages@v5
         with:
           enablement: true
