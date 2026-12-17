@@ -1,0 +1,76 @@
+/**
+ * Typed channel registry — single source of truth for messages between the
+ * background JSContext (glasses logic) and the UI WebView (phone screen).
+ */
+
+export interface TranslationItem {
+  id: number
+  /** Unix ms when the final translation arrived. */
+  at: number
+  /** Detected source language code, e.g. "es-ES". */
+  sourceLanguage: string
+  /** Target language code, e.g. "en-US". */
+  targetLanguage: string
+  /** Translated text shown on the lens. */
+  text: string
+  /** Original speech, when Mentra supplies it (phone UI only). */
+  originalText?: string
+}
+
+/** How much translation text is packed onto each lens page (wrap width). */
+export type LensDensity = "comfortable" | "dense" | "maximum"
+
+export interface AppState {
+  /** True only while the user has explicitly switched listening on. */
+  listening: boolean
+  /** Newest first. Final translations only. */
+  history: TranslationItem[]
+  /** Live interim translation of the utterance in progress, or "". */
+  interim: string
+  interimSource: string
+  currentId: number | null
+  error: string
+  notice: string
+  /** Target language code translations land in, e.g. "en-US". */
+  targetLanguage: string
+  /** Seconds a finished translation page stays on the lens. */
+  hideSec: number
+  lensDensity: LensDensity
+  /** True while a translation is showing on the lens. */
+  onLens: boolean
+  /** Final translations received this session. */
+  translationCount: number
+  startedAt: number | null
+  page: number
+  pageCount: number
+  /** Diagnostic: last raw glasses input kind, verbatim, or null. */
+  lastInput: string | null
+  lastInputAt: number | null
+  /** Diagnostic: last Galaxy Watch bezel command accepted. */
+  lastBezelCommand: "next" | "prev" | "top" | null
+  lastBezelAt: number | null
+  bezelCount: number
+  bezelNote: string
+  hasNotificationPermission: boolean
+}
+
+export interface Channels {
+  // WebView → background
+  "request-state": Record<string, never>
+  "start-listening": Record<string, never>
+  "stop-listening": Record<string, never>
+  "save-settings": {targetLanguage: string; hideSec: number; lensDensity: LensDensity}
+  "clear-all": Record<string, never>
+  "show-item": {id: number}
+  "share-item": {id: number}
+  "next-page": Record<string, never>
+  "prev-page": Record<string, never>
+
+  // background → WebView
+  "state": AppState
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var mentra: import("@mentra/miniapp/ui").MentraTyped<Channels>
+}

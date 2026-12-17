@@ -10,6 +10,8 @@ Personal Mentra miniapps for Even Realities G1 glasses, published via GitHub Pag
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/astro/
 - **Conversation Summary** — listens to a conversation and gives an AI overview at the end. Uses your own free Gemini API key, entered in the app's Settings on your phone.
   Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/conversation-summary/
+- **Translator** — listens (only when started), auto-detects the spoken language and shows the English translation on the lens. No language to tick in advance, no API key.
+  Install: https://apps.mentraglass.com/open?url=https://char1ie72.github.io/Mentra-miniapps/translator/
 
 Anyone with the URL can install these. No API keys or secrets are included.
 
