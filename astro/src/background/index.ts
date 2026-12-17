@@ -5,6 +5,14 @@
  * and renders compact pages on the G1 lens.
  * No API keys: Open-Meteo is keyless. Location is only sent to
  * Open-Meteo (rounded to ~1km) to fetch the forecast.
+ *
+ * Galaxy Watch bezel paging (v1.1.0): the G1 Bezel phone companion posts
+ * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
+ * G1_SCROLL_TOP) when Charlie turns the watch bezel. This miniapp reads
+ * phone notifications only to match those command titles — other
+ * notifications are ignored, never stored, never shown, never sent
+ * anywhere. A bezel turn pages the lens and pauses auto-advance
+ * briefly, exactly as in Context Lens.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -19,10 +27,33 @@ import {CATALOGUE, dwarfHints} from "../shared/catalogue"
 const STORAGE = {manualLat: "manualLat", manualLon: "manualLon", useManual: "useManual", autoAdvance: "autoAdvance"} as const
 const AUTO_ADVANCE_MS = 8_000
 const AUTO_PAUSE_MS = 30_000
+/** Bezel command notifications are debounced so one turn can't skip pages. */
+const BEZEL_DEBOUNCE_MS = 250
+/** Seconds auto-advance pauses after a bezel page turn (at least). */
+const BEZEL_PAUSE_SEC = 30
 const NEXT_GESTURES = new Set(["single_tap", "swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
 // double_tap is Mentra's host screen-off gesture on the G1 and cannot be
 // overridden via this SDK, so it is recorded in the diagnostic but unused.
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
+
+type BezelCommand = "next" | "prev" | "top"
+
+/**
+ * Match a bezel command in a notification, exactly as proven by the
+ * Watch Scroll Test miniapp and Context Lens: case-insensitive,
+ * title + content.
+ *   G1_SCROLL_DOWN / G1 NEXT -> next page
+ *   G1_SCROLL_UP   / G1 PREV -> previous page
+ *   G1_SCROLL_TOP            -> first page
+ * Anything else is not a command and is ignored entirely.
+ */
+function matchBezelCommand(title: string, content: string): BezelCommand | null {
+  const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_SCROLL_TOP")) return "top"
+  if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
+  if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
+  return null
+}
 
 registerMiniapp(async (session) => {
   const ui = session.ui as unknown as UIModule<Channels>
@@ -42,6 +73,12 @@ registerMiniapp(async (session) => {
   let lastPageChangeAt = Date.now()
   let lastInput: string | null = null
   let lastInputAt: number | null = null
+  let lastBezelCommand: BezelCommand | null = null
+  let lastBezelAt: number | null = null
+  let bezelCount = 0
+  let bezelNote = ""
+  const seenNotificationIds = new Set<string>()
+  let lastBezelCommandAt = 0
   let updatedAt: number | null = null
   let weather: WeatherState = {
     status: "idle", error: "", fetchedAt: null, hours: [],
@@ -179,6 +216,11 @@ registerMiniapp(async (session) => {
       headingDeg, headingNearest: headingNearest(),
       lensPage, lensPageCount: lensPages().length, updatedAt,
       autoAdvance, lastInput, lastInputAt,
+      lastBezelCommand,
+      lastBezelAt,
+      bezelCount,
+      bezelNote,
+      hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
 
@@ -457,13 +499,13 @@ registerMiniapp(async (session) => {
 
   // ---- input ------------------------------------------------------------
 
-  function setPage(next: number, manual = true): void {
+  function setPage(next: number, manual = true, pauseMs = AUTO_PAUSE_MS): void {
     const count = lensPages().length
     lensPage = ((next % count) + count) % count
     lastPageChangeAt = Date.now()
     // Any manual page change pauses hands-free paging for a while so the
     // page Charlie chose stays put while he reads it.
-    if (manual) autoPausedUntil = Date.now() + AUTO_PAUSE_MS
+    if (manual) autoPausedUntil = Date.now() + pauseMs
     push()
   }
 
@@ -520,6 +562,47 @@ registerMiniapp(async (session) => {
     } else {
       setPage(lensPage + 1)
     }
+  })
+
+  // ---- Galaxy Watch bezel paging ----------------------------------------
+  // Chain (proven end to end 2026-12-17): watch bezel -> G1 Bezel watch
+  // app -> G1 Bezel phone companion posts a silent notification titled
+  // G1_SCROLL_DOWN / G1_SCROLL_UP -> here. Identical notificationIds are
+  // deduped and commands debounced by 250ms, as in Context Lens.
+  // A bezel turn pages the lens via the existing setPage and pauses
+  // auto-advance for at least BEZEL_PAUSE_SEC so the chosen page stays
+  // put while Charlie reads it.
+
+  function applyBezelCommand(command: BezelCommand): void {
+    bezelCount += 1
+    lastBezelCommand = command
+    lastBezelAt = Date.now()
+    const count = lensPages().length
+    const target =
+      command === "next" ? lensPage + 1 : command === "prev" ? lensPage - 1 : 0
+    const wrapped = ((target % count) + count) % count
+    bezelNote = `page ${wrapped + 1}/${count}`
+    // Pause auto-advance for at least BEZEL_PAUSE_SEC after a bezel turn
+    // (never shorten the existing manual pause).
+    const pauseMs = Math.max(AUTO_PAUSE_MS, BEZEL_PAUSE_SEC * 1000)
+    setPage(target, true, pauseMs)
+  }
+
+  session.phone.notifications.on((data) => {
+    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    if (!command) return // not ours: ignore, store nothing
+    if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
+      return // duplicate delivery of the same command
+    }
+    if (data.notificationId) {
+      // Cap the dedupe set; old ids will not be redelivered.
+      if (seenNotificationIds.size > 500) seenNotificationIds.clear()
+      seenNotificationIds.add(data.notificationId)
+    }
+    const now = Date.now()
+    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
+    lastBezelCommandAt = now
+    applyBezelCommand(command)
   })
 
   // ---- UI commands --------------------------------------------------------

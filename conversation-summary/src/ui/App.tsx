@@ -48,6 +48,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Conversation Summary</h1>
+      <p className="muted small">v0.2.0 · watch bezel paging</p>
       <p className="status">
         {STATUS_LABEL[state.status]}
         {listening && state.startedAt
@@ -94,8 +95,11 @@ export function App(): JSX.Element {
         )}
       </div>
       <p className="muted small">
-        On the glasses (temple touchpad): single tap starts / ends, then
-        pages through the summary; long press starts a fresh conversation.
+        Controls are here on your phone: Start listening and End &amp;
+        summarise. While the summary is on the lens, turning your Galaxy
+        Watch bezel turns its pages. On the glasses (temple touchpad), if
+        Mentra delivers them: single tap starts / ends, then pages
+        through the summary; long press starts a fresh conversation.
         Double tap is Mentra's screen-off gesture, so it is intentionally
         unused.
       </p>
@@ -103,6 +107,14 @@ export function App(): JSX.Element {
         Last glasses input: {state.lastInput
           ? `${state.lastInput} at ${new Date(state.lastInputAt ?? 0).toLocaleTimeString("en-GB")}`
           : "none yet — tap a temple and this line should update"}
+      </p>
+      <p className="muted small">
+        Last bezel command: {state.lastBezelCommand
+          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
+          : "none yet — turn the watch bezel while the summary is on the lens"}
+        {state.hasNotificationPermission
+          ? ""
+          : " · notifications not allowed yet — allow them for Conversation Summary in Mentra/Android settings, or the bezel can't reach it"}
       </p>
 
       {state.summary && (

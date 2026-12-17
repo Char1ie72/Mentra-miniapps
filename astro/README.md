@@ -14,8 +14,9 @@ forecast. Astronomy is computed on-device.
 
 ## Load it from scratch (Windows, relay route)
 
-This is a brand-new miniapp ("Astro Assistant 2", v1.0.0) with every fix
-built in — phone-UI scrolling, tap controls, auto-paging. It installs
+This is a brand-new miniapp ("Astro Assistant 2", v1.1.0) with every fix
+built in — phone-UI scrolling, tap controls, auto-paging, and Galaxy
+Watch bezel paging (v1.1.0). It installs
 alongside the old Astro Assistant, so there's no extracting over old
 folders. Once it's working you can remove the old Astro Assistant from
 Mentra and delete its old folder on the PC.
@@ -44,7 +45,12 @@ firewall/antivirus. Use Mentra's relay instead:
    Conversation Summary, so it may go straight through.
 4. It prints a link starting `https://apps.mentraglass.com/open?url=…`.
    Open that link on your phone; the miniapp installs into Mentra.
-   Allow the **location** permission — GPS and the phone compass need it.
+   Allow the **location** permission — GPS and the phone compass need it —
+   and the **notifications** permission, so Galaxy Watch bezel page-turn
+   commands (silent G1_SCROLL_DOWN / G1_SCROLL_UP notifications from the
+   G1 Bezel phone companion) can reach it. Only those command titles are
+   acted on; other notifications are ignored and never stored or sent
+   anywhere.
 5. Keep the PowerShell window running while you test. To restart later,
    rerun the same `bun x …` command in the folder.
 
@@ -52,6 +58,9 @@ firewall/antivirus. Use Mentra's relay instead:
 
 Lens pages turn themselves every 8 seconds (auto-page, on by default;
 pauses 30 seconds after you page manually), cycling through all pages.
+Turning the Galaxy Watch bezel pages the lens too (auto-page pauses
+30 seconds after a bezel turn); the phone UI shows the last bezel
+command received and whether notification access is granted.
 Temple touchpad: single tap = next page, long press = refresh, triple
 tap = auto-page on/off. Double tap is Mentra's screen-off gesture on
 the G1 and cannot be overridden, so it is intentionally unused. The phone UI shows the last glasses input received,

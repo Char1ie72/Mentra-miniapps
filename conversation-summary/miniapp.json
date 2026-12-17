@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens to a conversation on your glasses and gives an AI overview at the end (summary, key points, decisions, action items). Uses your own free Gemini API key.",
+  "description": "Listens to a conversation on your glasses and gives an AI overview at the end (summary, key points, decisions, action items). Turn your Galaxy Watch bezel to page through the summary. Uses your own free Gemini API key.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -17,7 +17,7 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Temple taps start/end and page the summary (single tap next, long press fresh conversation).",
+      "description": "Optional glasses input if Mentra delivers it; controls are phone-based (Start listening, End & summarise) and summary paging is by Galaxy Watch bezel.",
       "level": "OPTIONAL",
       "type": "BUTTON"
     }
@@ -31,9 +31,14 @@
       "description": "Transcribes the conversation so it can be summarised when you end it.",
       "required": true,
       "type": "MICROPHONE"
+    },
+    {
+      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through the summary on the lens from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": false,
+      "type": "READ_NOTIFICATIONS"
     }
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "0.1.3"
+  "version": "0.2.0"
 }

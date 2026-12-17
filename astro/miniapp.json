@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets on your glasses, with a target guide and phone-compass experiment.",
+  "description": "Tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets on your glasses, with a target guide and phone-compass experiment. Turn your Galaxy Watch bezel to page through the lens pages.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -12,7 +12,7 @@
       "type": "DISPLAY"
     },
     {
-      "description": "Temple taps page the lens (single tap next, long press refresh, triple tap auto-page); pages also auto-advance.",
+      "description": "Optional glasses input if Mentra delivers it (single tap next, long press refresh, triple tap auto-page); pages also auto-advance and Galaxy Watch bezel turns pages.",
       "level": "OPTIONAL",
       "type": "BUTTON"
     }
@@ -26,9 +26,14 @@
       "description": "Uses phone GPS and compass heading for sky calculations and the local cloud forecast.",
       "required": true,
       "type": "LOCATION"
+    },
+    {
+      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through the astro pages on the lens from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
     }
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

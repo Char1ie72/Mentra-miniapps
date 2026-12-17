@@ -33,6 +33,17 @@ export interface AppState {
   /** Diagnostic: last raw glasses input kind, verbatim, or null. */
   lastInput: string | null
   lastInputAt: number | null
+  /** Diagnostic: last Galaxy Watch bezel command accepted via the
+   *  G1 Bezel phone companion's silent notifications, or null. */
+  lastBezelCommand: "next" | "prev" | "top" | null
+  lastBezelAt: number | null
+  /** Bezel commands accepted this session (after dedupe/debounce). */
+  bezelCount: number
+  /** What the last bezel command did, e.g. "page 2/4" or
+   *  "no summary on lens". Empty until the first command. */
+  bezelNote: string
+  /** Whether Mentra has granted this miniapp notification access. */
+  hasNotificationPermission: boolean
 }
 
 export interface Channels {

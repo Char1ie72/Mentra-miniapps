@@ -1,4 +1,4 @@
-# Conversation Summary — Mentra miniapp (prototype v0.1.3)
+# Conversation Summary — Mentra miniapp (prototype v0.2.0)
 
 A Mentra miniapp for display glasses (built/tested against the Even Realities
 G1 profile): it listens to a conversation, transcribes it, and when you end
@@ -21,6 +21,14 @@ typed channel bus (`src/shared/channels.ts`).
   - Long press: start a fresh conversation
   - The phone UI shows the last glasses input received, for diagnosing
     what Mentra delivers from the temples
+- **Galaxy Watch bezel paging** (v0.2.0): while the summary is on the
+  lens, turning the watch bezel pages it (G1 Bezel phone companion posts
+  silent `G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`
+  notifications; only those command titles are acted on — other
+  notifications are ignored, never stored or sent anywhere). The phone
+  UI shows the last bezel command, count and notification permission
+  status. With no summary showing, a bezel turn only updates that
+  diagnostic.
 - While listening, the lens shows status, line count and the latest caption;
   the phone shows the live transcript with timestamps.
 - On end, the transcript is sent to Gemini (`gemini-3.5-flash-lite` by
@@ -35,7 +43,9 @@ typed channel bus (`src/shared/channels.ts`).
 ## Setup (first use)
 
 1. Load the miniapp onto the phone (see "Running it" below) and open it in
-   the Mentra app. Allow the microphone permission when asked.
+   the Mentra app. Allow the microphone permission when asked, and allow
+   notification access if you want Galaxy Watch bezel paging (optional —
+   the summary still works without it).
 2. In **Settings** in the miniapp, paste your free Gemini API key
    (from https://aistudio.google.com/apikey — a dedicated key for this app
    is a good idea) and tap **Save settings**. The key is stored only on the
@@ -126,6 +136,9 @@ Nothing has been hosted or published for this prototype.
   the **free tier** unless you enable billing on that key's project. Check
   Google's free-tier data-use terms before summarising sensitive
   conversations.
+- Phone notifications are read only to match Galaxy Watch bezel command
+  titles (`G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`); every
+  other notification is ignored and never stored, shown or sent anywhere.
 - The API key, last transcript and last summary are stored locally on the
   phone in the miniapp's `session.storage` namespace. "Clear transcript &
   summary" wipes the transcript/summary (the key stays until you replace

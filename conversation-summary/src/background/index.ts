@@ -9,6 +9,14 @@
  * conversation, at which point it is sent to Google's Gemini API using the
  * user's own API key (entered in the phone UI, stored in session.storage,
  * never bundled with the app).
+ *
+ * Galaxy Watch bezel paging (v0.2.0): the G1 Bezel phone companion posts
+ * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
+ * G1_SCROLL_TOP) when Charlie turns the watch bezel. This miniapp reads
+ * phone notifications only to match those command titles — other
+ * notifications are ignored, never stored, never shown, never sent
+ * anywhere. A bezel turn pages the summary currently on the lens; with
+ * no summary showing it does nothing but update the phone-UI diagnostic.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -25,6 +33,8 @@ const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "for
 // double_tap is Mentra's host screen-off gesture on the G1 and cannot be
 // overridden via this SDK, so it is recorded in the diagnostic but unused.
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
+/** Bezel command notifications are debounced so one turn can't skip pages. */
+const BEZEL_DEBOUNCE_MS = 250
 const STORAGE_KEYS = {
   apiKey: "geminiApiKey",
   model: "geminiModel",
@@ -95,6 +105,24 @@ function paginate(text: string, width: number, linesPerPage: number): string[] {
   return pages.length > 0 ? pages : [""]
 }
 
+type BezelCommand = "next" | "prev" | "top"
+
+/**
+ * Match a bezel command in a notification, exactly as proven by the
+ * Watch Scroll Test miniapp: case-insensitive, title + content.
+ *   G1_SCROLL_DOWN / G1 NEXT -> next page
+ *   G1_SCROLL_UP   / G1 PREV -> previous page
+ *   G1_SCROLL_TOP            -> first page
+ * Anything else is not a command and is ignored entirely.
+ */
+function matchBezelCommand(title: string, content: string): BezelCommand | null {
+  const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_SCROLL_TOP")) return "top"
+  if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
+  if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
+  return null
+}
+
 registerMiniapp(async (session) => {
   // The session's UI bus is untyped by default; bind it to our registry.
   const ui = session.ui as unknown as UIModule<Channels>
@@ -112,6 +140,12 @@ registerMiniapp(async (session) => {
   let lastLensRenderAt = 0
   let lastInput: string | null = null
   let lastInputAt: number | null = null
+  let lastBezelCommand: BezelCommand | null = null
+  let lastBezelAt: number | null = null
+  let bezelCount = 0
+  let bezelNote = ""
+  const seenNotificationIds = new Set<string>()
+  let lastBezelCommandAt = 0
 
   // ---- state push -------------------------------------------------------
 
@@ -129,6 +163,11 @@ registerMiniapp(async (session) => {
       pageCount: Math.max(summaryPages.length, 1),
       lastInput,
       lastInputAt,
+      lastBezelCommand,
+      lastBezelAt,
+      bezelCount,
+      bezelNote,
+      hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
 
@@ -180,7 +219,7 @@ registerMiniapp(async (session) => {
       renderLens(
         "Conversation Summary",
         apiKey
-          ? "Tap a temple or tap Start on your phone."
+          ? "Tap Start on your phone."
           : "Add your Gemini API key in the phone app first.",
       )
     }
@@ -412,6 +451,49 @@ registerMiniapp(async (session) => {
     pushState()
     renderStatusLens()
   }
+
+  // ---- Galaxy Watch bezel paging ----------------------------------------
+  // Chain (proven end to end 2026-12-17): watch bezel -> G1 Bezel watch
+  // app -> G1 Bezel phone companion posts a silent notification titled
+  // G1_SCROLL_DOWN / G1_SCROLL_UP -> here. Identical notificationIds are
+  // deduped and commands debounced by 250ms, as in Watch Scroll Test.
+  // A bezel turn only pages a summary that is actually on the lens; with
+  // no summary showing it changes nothing on the lens and just updates
+  // the phone-UI diagnostic, so the first test still proves the chain.
+
+  function applyBezelCommand(command: BezelCommand): void {
+    bezelCount += 1
+    lastBezelCommand = command
+    lastBezelAt = Date.now()
+    if (status !== "done" || summaryPages.length === 0) {
+      bezelNote =
+        status === "error" ? "summary hidden by error" : "no summary on lens"
+      pushState()
+      return
+    }
+    const target =
+      command === "next" ? page + 1 : command === "prev" ? page - 1 : 0
+    setPage(target)
+    bezelNote = `page ${page + 1}/${summaryPages.length}`
+    pushState()
+  }
+
+  session.phone.notifications.on((data) => {
+    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    if (!command) return // not ours: ignore, store nothing
+    if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
+      return // duplicate delivery of the same command
+    }
+    if (data.notificationId) {
+      // Cap the dedupe set; old ids will not be redelivered.
+      if (seenNotificationIds.size > 500) seenNotificationIds.clear()
+      seenNotificationIds.add(data.notificationId)
+    }
+    const now = Date.now()
+    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
+    lastBezelCommandAt = now
+    applyBezelCommand(command)
+  })
 
   // ---- glasses input ----------------------------------------------------
   // The G1 has no physical button — temple touchpads only — so taps are
