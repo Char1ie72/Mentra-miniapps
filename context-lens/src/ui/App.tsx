@@ -8,6 +8,7 @@ export function App(): JSX.Element {
   const [intervalInput, setIntervalInput] = useState(45)
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [paceInput, setPaceInput] = useState<"fast" | "normal">("fast")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -20,6 +21,7 @@ export function App(): JSX.Element {
         setIntervalInput(next.intervalSec)
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
+        setPaceInput(next.pace)
       }
     })
     mentra.send("request-state", {})
@@ -45,6 +47,7 @@ export function App(): JSX.Element {
       intervalSec: intervalInput,
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
+      pace: paceInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -54,7 +57,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Context Lens</h1>
-      <p className="muted small">v1.1.1 · watch bezel + button</p>
+      <p className="muted small">v1.2.0 · fast pace · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking of a card…" : ""}
@@ -64,8 +67,8 @@ export function App(): JSX.Element {
       </p>
       <p className="muted small">
         Gemini requests this session: {state.requestCount} · new speech
-        since last card check: {state.newWords} words · checks every{" "}
-        {state.intervalSec}s while listening · card pages show on the
+        since last card check: {state.newWords}/{state.minNewWords} words ·{" "}
+        {state.pace === "fast" ? "Fast pace: card on a pause in speech" : `checks every ${state.intervalSec}s`} · card pages show on the
         lens for {state.cardShowSec}s each, auto-advancing, then the
         card auto-hides
       </p>
@@ -79,6 +82,8 @@ export function App(): JSX.Element {
       )}
       {state.error && <p className="error">{state.error}</p>}
       {state.notice && !state.error && <p className="muted">{state.notice}</p>}
+      {state.lastCheckResult && <p className="muted small">Status: {state.lastCheckResult}{state.lastCheckAt ? ` · ${new Date(state.lastCheckAt).toLocaleTimeString("en-GB")}` : ""}</p>}
+      {state.lastRawReply && <p className="muted small">Last Gemini reply: {state.lastRawReply}</p>}
 
       <div className="row">
         {!listening ? (
@@ -167,7 +172,9 @@ export function App(): JSX.Element {
                   {card.body.split(/\s+/).filter(Boolean).length} words
                 </span>
               </p>
+              {card.keyPoint && <p className="card-body"><strong>Key:</strong> {card.keyPoint}</p>}
               <p className="card-body">{card.body}</p>
+              {card.confidence && <p className="muted small">Confidence: {card.confidence}</p>}
               <div className="row">
                 <button
                   type="button"
@@ -278,7 +285,14 @@ export function App(): JSX.Element {
           showing reflows straight away.
         </p>
         <label>
-          Check for a new card every
+          Pace
+          <select value={paceInput} onChange={(e) => setPaceInput(e.target.value as "fast" | "normal")}>
+            <option value="fast">Fast — card on a pause in speech (default)</option>
+            <option value="normal">Normal — timed checks</option>
+          </select>
+        </label>
+        <label>
+          Check for a new card every (Normal pace)
           <select
             value={intervalInput}
             onChange={(e) => setIntervalInput(Number(e.target.value))}
@@ -297,7 +311,7 @@ export function App(): JSX.Element {
         </div>
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. While listening,
-          chunks of the transcript (the last ~800 words) are sent to Google
+          chunks of the transcript (the last ~300 words) are sent to Google
           Gemini using your key each time a card is checked. Nothing is
           sent while paused. Shorter intervals mean more requests against
           your free-tier allowance. Deeper cards use more output tokens

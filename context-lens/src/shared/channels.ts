@@ -15,7 +15,9 @@ export interface InfoCard {
   /** Unix ms when the card arrived. */
   at: number
   title: string
+  keyPoint?: string
   body: string
+  confidence?: string
 }
 
 /** How much card text is packed onto each lens page (wrap width). */
@@ -50,6 +52,11 @@ export interface AppState {
   /** Lens text density for card pages: comfortable (38 chars/line),
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
+  pace: "fast" | "normal"
+  minNewWords: number
+  lastCheckResult: string
+  lastCheckAt: number | null
+  lastRawReply: string
   /** True while the current card is actually showing on the lens
    *  (false once it has auto-hidden back to the listening indicator). */
   cardOnLens: boolean
@@ -91,7 +98,7 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "deepen-now": Record<string, never>
-  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity}
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"}
   "clear-all": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}

@@ -27,10 +27,10 @@ them to the miniapp at all on the G1.
 
 ## Load it from scratch (Windows, relay route)
 
-This is v1.1.1 of "Context Lens". It **replaces Context Lens in
+This is v1.2.0 of "Context Lens". It **replaces Context Lens in
 place** (same app/package as earlier versions), so your saved Gemini
 key and settings on the phone carry over — nothing to re-enter.
-New in v1.1.1: **Galaxy Watch button** — tap to start/pause/resume,
+New in v1.2.0: **Fast pace** — card on a 2.5s pause in speech (10-word threshold, min 20s between requests), headline + key point on lens page 1, detail and confidence after, stricter no-invented-details prompt. Also **Galaxy Watch button** — tap to start/pause/resume,
 long-press for Deepen now (see above). From v1.1.0: **Galaxy Watch bezel paging**. With the G1 Bezel app
 open on your watch (and its phone companion installed, as for the
 Watch Scroll Test), turning the bezel pages the card on the lens.
@@ -115,8 +115,7 @@ firewall/antivirus. Use Mentra's relay instead:
   phone app pauses the auto-turn briefly (that page gets extra time);
   a new card replaces the old one. "Show on lens" from the phone app
   behaves the same way.
-- While listening, every 45 seconds (adjustable in Settings:
-  30/45/60/90) it checks whether at least ~25 new words have been
+- While listening, on a pause in speech (Fast pace default; Normal pace checks every 45 seconds, adjustable 30/45/60/90) it checks whether at least ~10 new words have been
   spoken; if so, it asks Gemini for one card. If nothing is worth
   expanding, no card appears and it quietly keeps listening.
 - **Deepen now** (phone button) forces a card check straight away, as
@@ -150,7 +149,7 @@ firewall/antivirus. Use Mentra's relay instead:
 
 ## Request-rate maths (free tier)
 
-Each card check is **one Gemini request**. At the default 45-second
+Each card check is **one Gemini request**. At Fast pace (min 20 seconds between requests)
 interval, a solid hour of conversation is at most ~80 requests — and
 usually fewer, because checks are skipped when too little new speech
 has been heard, and Gemini often replies "nothing worth expanding".
@@ -167,7 +166,7 @@ off to double the interval and keeps listening.
 
 - Listening is off until you switch it on, and the state is always
   shown on the lens and in the phone app. It never resumes by itself.
-- While listening, chunks of the transcript (the last ~800 words, plus
+- While listening, chunks of the transcript (the last ~300 words, plus
   the titles of recent cards so topics aren't repeated) are sent to
   Google's Gemini API each time a card is checked, using **your own**
   free-tier API key. Free-tier data-use terms are weaker than paid —
