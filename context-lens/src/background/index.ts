@@ -32,6 +32,10 @@
  * key point on lens page 1, detail after, confidence shown, strict
  * no-invented-details prompt, NO_CARD capped with best-effort fallback.
  *
+ * Added value (v1.4.0): cards must expand with information that was
+ * NOT said — paraphrasing the transcript is explicitly forbidden;
+ * page 1 is Title + "New:" added insight, detail bullets after.
+ *
  * Galaxy Watch button (v1.1.1): the same companion posts G1_TOGGLE on
  * a watch button tap (start / pause — pausing keeps the session,
  * resuming continues it; listening never resumes by itself) and G1_AI
@@ -103,13 +107,15 @@ const STORAGE_KEYS = {
 
 const CARD_PROMPT = `You are a quiet context assistant listening through smart glasses. Today is {TODAY}. You have NO live browsing and a knowledge cutoff: recent/breaking detail beyond it must be flagged uncertain, never presented as checked fact. The transcript may contain recognition errors; do not invent facts, figures, dates, names or personal details about speakers. If a key name/number sounds garbled, say so and lower confidence. Give a figure/date only if you are confident it is correct; otherwise omit it or say "around" with the uncertainty clear. Exact names and dates matter: check spelling against the transcript, do not substitute a similar-sounding person/place.
 
-Pick the single most interesting recent topic (TV, radio, one person or a group all count) and write ONE deeper-info card in EXACTLY this format:
-Title: <under 40 characters>
-Key: <one sentence, max 25 words, the single most useful thing to know>
-<2-3 short paragraphs or up to 4 "- " bullets, 60-90 words total: background, why it matters/how it works, key facts worth knowing. Short sentences.>
+YOUR JOB IS TO ADD, NOT REPEAT. The wearer has just heard the transcript, so a summary or paraphrase of it is useless. Every sentence you write must contain information that was NOT said in the transcript: background and history, how or why something works, scale or comparison, causes and consequences, related facts, or what to watch/listen for next. Before answering, check each sentence: if it merely restates, summarises or rewords something already said, delete it and replace it with genuinely new information. The only exception is the brief Title naming the topic. Never write "they discussed", "the speaker said" or similar.
+
+Pick the single most interesting recent topic (TV, radio, one person or a group all count) and write ONE card in EXACTLY this format:
+Title: <topic only, under 40 characters>
+New: <one sentence, max 25 words: the single most useful added insight that was NOT said>
+<2-4 "- " bullets, 60-90 words total, each adding something new: background/history, why it matters or how it works, a related fact or comparison, what to watch next. Short sentences.>
 Confidence: High|Medium|Low — <short reason, e.g. well-established history / recent, may have changed>
 
-Rules: plain British English, plain text, no markdown. If a claim just made sounds wrong, add a gentle "worth checking" note without asserting speakers are wrong. Do not repeat previous titles. Reply exactly NO_CARD only if there is genuinely no topic at all (pure logistics, lyrics, ads, silence) — otherwise give a best-effort card and mark Confidence: Low if unsure.
+Rules: plain British English, plain text, no markdown. If a claim just made sounds wrong, add a gentle "worth checking" note with the correct context, without asserting speakers are wrong. Do not repeat previous titles or their added facts. Reply exactly NO_CARD only if there is genuinely no topic at all (pure logistics, lyrics, ads, silence) or you have no accurate new information to add — otherwise give a best-effort card of added context and mark Confidence: Low if unsure.
 
 Previous card titles (do not repeat):
 `
@@ -326,7 +332,7 @@ registerMiniapp(async (session) => {
     else {
       // Page 1 = headline: title + key point only, so the useful bit
       // lands first; detail + confidence follow on later pages.
-      const headline = paginate(`${card.title}\n${card.keyPoint ? `Key: ${card.keyPoint}` : ""}`.trim(), lensWidth(), LENS_LINES_PER_PAGE)
+      const headline = paginate(`${card.title}\n${card.keyPoint ? `New: ${card.keyPoint}` : ""}`.trim(), lensWidth(), LENS_LINES_PER_PAGE)
       const rest = paginate(`${card.body}${card.confidence ? `\nConfidence: ${card.confidence}` : ""}`, lensWidth(), LENS_LINES_PER_PAGE)
       cardPages = card.keyPoint ? [...headline.slice(0,1), ...headline.slice(1), ...rest] : paginate(`${card.title}\n${card.body}`, lensWidth(), LENS_LINES_PER_PAGE)
     }
@@ -783,7 +789,7 @@ registerMiniapp(async (session) => {
     const prompt =
       CARD_PROMPT.replace("{TODAY}", `${nd.getDate()} ${months[nd.getMonth()]} ${nd.getFullYear()}`) +
       (titles || "- (none yet)") +
-      (consecutiveNoCard >= 2 ? "\n\nYou sat out twice: give a best-effort card now, Confidence: Low if unsure." : "") +
+      (consecutiveNoCard >= 2 ? "\n\nYou sat out twice: give a best-effort card now adding the best related angle you can (background, how it works, or a comparison) — still nothing that merely repeats the transcript. Confidence: Low if unsure." : "") +
       "\n\nRecent speech:\n" +
       recentContext()
     const wordsAtRequest = totalWords()
@@ -875,7 +881,7 @@ registerMiniapp(async (session) => {
     let title = "Context", keyPoint = "", confidence = ""
     const bodyLines: string[] = []
     for (const line of cleaned) {
-      const t = line.match(/^Title:\s*(.+)$/i), k = line.match(/^Key:\s*(.+)$/i), c = line.match(/^Confidence:\s*(.+)$/i)
+      const t = line.match(/^Title:\s*(.+)$/i), k = line.match(/^(?:New|Key):\s*(.+)$/i), c = line.match(/^Confidence:\s*(.+)$/i)
       if (t && title === "Context") title = t[1].trim().slice(0, 60)
       else if (k && !keyPoint) keyPoint = k[1].trim()
       else if (c && !confidence) confidence = c[1].trim()

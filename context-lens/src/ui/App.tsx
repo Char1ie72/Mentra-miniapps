@@ -60,7 +60,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Context Lens</h1>
-      <p className="muted small">v1.3.0 · fast pace · watch bezel + button</p>
+      <p className="muted small">v1.4.0 · adds new info, never repeats · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking of a card…" : ""}
@@ -175,7 +175,7 @@ export function App(): JSX.Element {
                   {card.body.split(/\s+/).filter(Boolean).length} words
                 </span>
               </p>
-              {card.keyPoint && <p className="card-body"><strong>Key:</strong> {card.keyPoint}</p>}
+              {card.keyPoint && <p className="card-body"><strong>New:</strong> {card.keyPoint}</p>}
               <p className="card-body">{card.body}</p>
               {card.confidence && <p className="muted small">Confidence: {card.confidence}</p>}
               <div className="row">

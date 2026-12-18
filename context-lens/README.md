@@ -2,8 +2,11 @@
 
 Charlie's own take on Mentra's Merge: while you have listening switched
 on, Context Lens follows the conversation and every so often puts ONE
-deeper-info card on the lens about the most interesting recent
-topic — roughly **90–140 words** of background, why it matters, key
+card on the lens about the most interesting recent
+topic that **expands with information that was not said** — it must
+never just repeat or paraphrase what you just heard. Page 1 is the
+title plus a **"New:"** added insight; following pages add
+background, why it matters, related facts and what to watch next, key
 facts/names/dates, or a gentle "worth checking" note if a claim
 sounds off. The card's pages **turn by themselves** on the lens,
 **15 seconds per page** by default (adjustable in Settings:
@@ -27,7 +30,7 @@ them to the miniapp at all on the G1.
 
 ## Load it from scratch (Windows, relay route)
 
-This is v1.2.0 of "Context Lens". It **replaces Context Lens in
+This is v1.4.0 of "Context Lens". New in v1.4.0: cards add new information instead of repeating what was heard ("New:" insight first). From v1.3.0: heard words auto-delete (default 10 minutes). It **replaces Context Lens in
 place** (same app/package as earlier versions), so your saved Gemini
 key and settings on the phone carry over — nothing to re-enter.
 New in v1.2.0: **Fast pace** — card on a 2.5s pause in speech (10-word threshold, min 20s between requests), headline + key point on lens page 1, detail and confidence after, stricter no-invented-details prompt. Also **Galaxy Watch button** — tap to start/pause/resume,
