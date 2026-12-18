@@ -60,7 +60,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Context Lens</h1>
-      <p className="muted small">v1.4.0 · adds new info, never repeats · watch bezel + button</p>
+      <p className="muted small">v1.5.0 · short, current-topic cards · adds new info, never repeats · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking of a card…" : ""}

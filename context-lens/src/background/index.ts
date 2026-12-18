@@ -36,6 +36,12 @@
  * NOT said — paraphrasing the transcript is explicitly forbidden;
  * page 1 is Title + "New:" added insight, detail bullets after.
  *
+ * Recency (v1.5.0): news moves on fast, so only the last ~90 seconds /
+ * ~120 words are sent, cards are short (Title + New + max 2 bullets),
+ * Fast pace triggers on a 1.8s pause with an 8-word threshold and
+ * 15s minimum between requests, stale replies are discarded instead
+ * of shown, and a card leaves the lens within ~20 seconds.
+ *
  * Galaxy Watch button (v1.1.1): the same companion posts G1_TOGGLE on
  * a watch button tap (start / pause — pausing keeps the session,
  * resuming continues it; listening never resumes by itself) and G1_AI
@@ -76,9 +82,22 @@ const DEFAULT_DENSITY: LensDensity = "dense"
 /** Lines in the G1 firmware text wall — card pages use all of them. */
 const LENS_LINES_PER_PAGE = 5
 /** Minimum new words of speech before an automatic card check. */
-const MIN_NEW_WORDS = 10
+const MIN_NEW_WORDS = 8
 /** Words of recent transcript sent as context with each request. */
-const CONTEXT_WORDS = 300
+const CONTEXT_WORDS = 120
+/** Only speech this recent is sent — older topics are dropped, not
+ *  summarised, so a card cannot be about an item the news left behind. */
+const CONTEXT_WINDOW_MS = 90_000
+/** Fast-pace minimum between automatic requests (free-tier guard). */
+const FAST_MIN_REQUEST_MS = 15_000
+/** A reply based on speech that ended longer ago than this is stale. */
+const STALE_CARD_MS = 30_000
+/** New words arriving during a request that mean the topic has moved on. */
+const STALE_NEW_WORDS = 30
+/** Fast pace: a card never sits on the lens longer than this in total. */
+const FAST_CARD_MAX_SHOW_MS = 20_000
+/** Fast pace: per-page cap, whatever the Settings value says. */
+const FAST_PAGE_MAX_SEC = 8
 /** Heard words are memory-only and auto-deleted after this many
  *  minutes (rolling). 0 = don't keep: cleared after each card. */
 const DEFAULT_RETENTION_MIN = 10
@@ -109,10 +128,10 @@ const CARD_PROMPT = `You are a quiet context assistant listening through smart g
 
 YOUR JOB IS TO ADD, NOT REPEAT. The wearer has just heard the transcript, so a summary or paraphrase of it is useless. Every sentence you write must contain information that was NOT said in the transcript: background and history, how or why something works, scale or comparison, causes and consequences, related facts, or what to watch/listen for next. Before answering, check each sentence: if it merely restates, summarises or rewords something already said, delete it and replace it with genuinely new information. The only exception is the brief Title naming the topic. Never write "they discussed", "the speaker said" or similar.
 
-Pick the single most interesting recent topic (TV, radio, one person or a group all count) and write ONE card in EXACTLY this format:
+Pick the topic being talked about at the END of the transcript — the most recent item, never an earlier one the conversation/news has moved on from — and write ONE SHORT card in EXACTLY this format:
 Title: <topic only, under 40 characters>
-New: <one sentence, max 25 words: the single most useful added insight that was NOT said>
-<2-4 "- " bullets, 60-90 words total, each adding something new: background/history, why it matters or how it works, a related fact or comparison, what to watch next. Short sentences.>
+New: <one sentence, max 18 words: the single most useful added insight that was NOT said>
+<max 2 "- " bullets, 35 words total maximum, each adding something new. Short sentences. Brevity beats completeness: this card must land while the topic is still current.>
 Confidence: High|Medium|Low — <short reason, e.g. well-established history / recent, may have changed>
 
 Rules: plain British English, plain text, no markdown. If a claim just made sounds wrong, add a gentle "worth checking" note with the correct context, without asserting speakers are wrong. Do not repeat previous titles or their added facts. Reply exactly NO_CARD only if there is genuinely no topic at all (pure logistics, lyrics, ads, silence) or you have no accurate new information to add — otherwise give a best-effort card of added context and mark Confidence: Low if unsure.
@@ -224,6 +243,7 @@ registerMiniapp(async (session) => {
   let lastRawReply = ""
   /** True only while a card is within its on-lens display window. */
   let cardOnLens = false
+  let cardShownAt = 0
   let cardPageTimer: ReturnType<typeof setTimeout> | null = null
   let requestCount = 0
   let startedAt: number | null = null
@@ -445,6 +465,12 @@ registerMiniapp(async (session) => {
       renderLens(header, error)
       return
     }
+    if (thinking && listening) {
+      // A newer card is being made: never leave the previous topic
+      // sitting on the lens while it is prepared.
+      renderLens(header, "● thinking…")
+      return
+    }
     const card = currentCard()
     if (cardOnLens && card && cardPages.length > 0) {
       // Card pages use the FULL 5-line wall: no separate header or
@@ -513,6 +539,20 @@ registerMiniapp(async (session) => {
 
   function armCardPageTimer(extraSec = 0): void {
     cancelCardPageTimer()
+    const pageSec = pace === "fast" ? Math.min(cardShowSec, FAST_PAGE_MAX_SEC) : cardShowSec
+    let delayMs = (pageSec + extraSec) * 1000
+    if (pace === "fast" && cardShownAt > 0) {
+      // Hard total cap: however many pages, the card is gone within
+      // ~20s so it cannot still be showing an old news item.
+      const remaining = cardShownAt + FAST_CARD_MAX_SHOW_MS - Date.now()
+      if (remaining <= 0) {
+        cardOnLens = false
+        pushState()
+        renderStatusLens()
+        return
+      }
+      delayMs = Math.min(delayMs, remaining)
+    }
     cardPageTimer = setTimeout(
       () => {
         cardPageTimer = null
@@ -524,11 +564,12 @@ registerMiniapp(async (session) => {
           armCardPageTimer()
         } else {
           cardOnLens = false
+          cardShownAt = 0
           pushState()
           renderStatusLens()
         }
       },
-      (cardShowSec + extraSec) * 1000,
+      delayMs,
     )
   }
 
@@ -536,6 +577,7 @@ registerMiniapp(async (session) => {
   function showCurrentCardOnLens(extraSec = 0): void {
     if (!currentCard() || cardPages.length === 0) return
     clearLensFlash()
+    if (!cardOnLens) cardShownAt = Date.now()
     cardOnLens = true
     armCardPageTimer(extraSec)
   }
@@ -543,6 +585,7 @@ registerMiniapp(async (session) => {
   function hideCardFromLens(): void {
     cancelCardPageTimer()
     cardOnLens = false
+    cardShownAt = 0
   }
 
   // ---- persistence ------------------------------------------------------
@@ -636,7 +679,7 @@ registerMiniapp(async (session) => {
     notice = ""
     hideCardFromLens()
     if (!resume || startedAt === null) startedAt = Date.now()
-    nextCheckAt = Date.now() + (pace === "fast" ? 4000 : intervalSec * 1000)
+    nextCheckAt = Date.now() + (pace === "fast" ? 3000 : intervalSec * 1000)
     lastCheckResult = apiKey ? `Waiting for speech (0/${MIN_NEW_WORDS} words)` : "No Gemini key saved — paste it in Settings below"
     lastCheckAt = Date.now()
 
@@ -661,8 +704,8 @@ registerMiniapp(async (session) => {
         if (pauseTimer) clearTimeout(pauseTimer)
         pauseTimer = setTimeout(() => {
           pauseTimer = null
-          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? 20000 : 40000)) void requestCard(false)
-        }, pace === "fast" ? 2500 : 4000)
+          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? FAST_MIN_REQUEST_MS : 40000)) void requestCard(false)
+        }, pace === "fast" ? 1800 : 4000)
         // Transcript is phone-UI only: heard words never go on the lens.
       } else {
         interim = text
@@ -740,8 +783,12 @@ registerMiniapp(async (session) => {
 
   function recentContext(): string {
     pruneTranscript()
-    const all = lines.map((l) => l.text).join(" ")
-    const words = all.split(/\s+/).filter(Boolean)
+    const cutoff = Date.now() - CONTEXT_WINDOW_MS
+    const recent = lines.filter((l) => l.at >= cutoff)
+    // If the window is somehow empty (all lines just aged out), fall
+    // back to the newest line only — never resurrect an old topic.
+    const use = recent.length > 0 ? recent : lines.slice(-1)
+    const words = use.map((l) => l.text).join(" ").split(/\s+/).filter(Boolean)
     return words.slice(-CONTEXT_WORDS).join(" ")
   }
 
@@ -760,7 +807,7 @@ registerMiniapp(async (session) => {
       return
     }
     if (!force && newWords() < MIN_NEW_WORDS) return
-    if (!force && Date.now() - lastRequestAt < (pace === "fast" ? 20000 : 40000)) return
+    if (!force && Date.now() - lastRequestAt < (pace === "fast" ? FAST_MIN_REQUEST_MS : 40000)) return
 
     if (!apiKey) {
       error =
@@ -773,6 +820,7 @@ registerMiniapp(async (session) => {
     }
 
     thinking = true
+    hideCardFromLens() // old topic leaves the lens immediately
     lastRequestAt = Date.now()
     lastCheckResult = "Asking Gemini for context…"; lastCheckAt = Date.now()
     clearLensFlash()
@@ -793,6 +841,8 @@ registerMiniapp(async (session) => {
       "\n\nRecent speech:\n" +
       recentContext()
     const wordsAtRequest = totalWords()
+    const requestStartedAt = Date.now()
+    const speechEndedAt = lines.length > 0 ? lines[lines.length - 1].at : requestStartedAt
 
     try {
       requestCount += 1
@@ -808,7 +858,7 @@ registerMiniapp(async (session) => {
         },
         body: JSON.stringify({
           contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0, maxOutputTokens: 400},
+          generationConfig: {temperature: 0, maxOutputTokens: 220},
         }),
       })
       // The background JSContext may not support AbortController reliably,
@@ -816,7 +866,7 @@ registerMiniapp(async (session) => {
       const response = await Promise.race([
         request,
         new Promise<never>((_resolve, reject) =>
-          setTimeout(() => reject(new Error("timeout")), 30_000),
+          setTimeout(() => reject(new Error("timeout")), 20_000),
         ),
       ])
 
@@ -830,10 +880,30 @@ registerMiniapp(async (session) => {
       const parsed: unknown = JSON.parse(bodyText)
       if (sessionAtRequest !== listeningSession || !listening) return // paused/stopped mid-request
       const text = extractGeminiText(parsed).trim()
+      // Stale check: if the reply took so long, or so much new speech
+      // arrived while waiting, that this card is about a topic already
+      // left behind, discard it and check the current topic instead
+      // of showing yesterday's news item.
+      const movedOnWords = Math.max(0, totalWords() - wordsAtRequest)
+      if (
+        text &&
+        !/^NO_CARD[.!]?$/i.test(text) &&
+        (Date.now() - speechEndedAt > STALE_CARD_MS || movedOnWords >= STALE_NEW_WORDS)
+      ) {
+        coveredWords = wordsAtRequest
+        pruneTranscript()
+        lastRawReply = text.replace(/\s+/g, " ").slice(0, 120)
+        lastCheckResult = "Skipped a stale card — topic had moved on"
+        lastCheckAt = Date.now()
+        notice = "Skipped a card that arrived too late — checking the current topic."
+        nextCheckAt = Date.now() // current topic gets checked straight away
+        lastRequestAt = Date.now() - FAST_MIN_REQUEST_MS // bypass min-interval for the replacement check
+        return
+      }
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
       pruneTranscript()
-      nextCheckAt = Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000)
+      nextCheckAt = Date.now() + (pace === "fast" ? FAST_MIN_REQUEST_MS : intervalSec * 1000)
       lastRawReply = text.replace(/\s+/g, " ").slice(0, 120)
       lastCheckAt = Date.now()
 
@@ -860,7 +930,7 @@ registerMiniapp(async (session) => {
       const httpStatus = (err as {httpStatus?: number})?.httpStatus
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
-        Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
+        Date.now() + (pace === "fast" ? FAST_MIN_REQUEST_MS : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
       lastCheckResult = httpStatus ? `Gemini error HTTP ${httpStatus}` : "Gemini request failed"
       lastCheckAt = Date.now()
       error =
@@ -888,7 +958,11 @@ registerMiniapp(async (session) => {
       else bodyLines.push(line)
     }
     if (title === "Context" && bodyLines.length) title = bodyLines.shift()!.slice(0, 60)
-    const body = bodyLines.join("\n").trim() || keyPoint || title
+    // Hard cap even if the model over-writes: max 2 bullets, so the
+    // card is short enough to read before the topic moves on.
+    const bullets = bodyLines.filter((l) => /^[-•]/.test(l)).slice(0, 2)
+    const kept = bullets.length > 0 ? bullets : bodyLines.slice(0, 2)
+    const body = kept.join("\n").trim() || keyPoint || title
     if (!confidence) confidence = "Low — not stated"
     return {id: nextCardId++, at: Date.now(), title, keyPoint, body, confidence}
   }
@@ -936,6 +1010,11 @@ registerMiniapp(async (session) => {
   // flight (all checked inside requestCard).
   setInterval(() => {
     if (pruneTranscript()) pushState()
+    if (cardOnLens && pace === "fast" && cardShownAt > 0 && Date.now() - cardShownAt >= FAST_CARD_MAX_SHOW_MS) {
+      hideCardFromLens()
+      pushState()
+      renderStatusLens()
+    }
     if (!listening || thinking) return
     if (Date.now() < nextCheckAt) return
     if (newWords() < MIN_NEW_WORDS) {

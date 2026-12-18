@@ -30,7 +30,7 @@ them to the miniapp at all on the G1.
 
 ## Load it from scratch (Windows, relay route)
 
-This is v1.4.0 of "Context Lens". New in v1.4.0: cards add new information instead of repeating what was heard ("New:" insight first). From v1.3.0: heard words auto-delete (default 10 minutes). It **replaces Context Lens in
+This is v1.5.0 of "Context Lens". New in v1.5.0: recency — only the last ~90 seconds / ~120 words are used, cards are short (Title + New + max 2 bullets), Fast pace triggers on a 1.8s pause (8-word threshold, min 15s between requests), stale replies are discarded, and cards leave the lens within ~20 seconds, so responses keep up when the news moves on. New in v1.4.0: cards add new information instead of repeating what was heard ("New:" insight first). From v1.3.0: heard words auto-delete (default 10 minutes). It **replaces Context Lens in
 place** (same app/package as earlier versions), so your saved Gemini
 key and settings on the phone carry over — nothing to re-enter.
 New in v1.2.0: **Fast pace** — card on a 2.5s pause in speech (10-word threshold, min 20s between requests), headline + key point on lens page 1, detail and confidence after, stricter no-invented-details prompt. Also **Galaxy Watch button** — tap to start/pause/resume,
