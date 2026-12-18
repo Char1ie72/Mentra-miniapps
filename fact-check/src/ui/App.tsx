@@ -9,6 +9,7 @@ export function App(): JSX.Element {
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
   const [paceInput, setPaceInput] = useState<"fast" | "normal">("fast")
+  const [retentionInput, setRetentionInput] = useState(10)
   const [liveInput, setLiveInput] = useState(false)
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
@@ -23,6 +24,7 @@ export function App(): JSX.Element {
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
         setPaceInput(next.pace)
+        setRetentionInput(next.transcriptRetentionMin)
         setLiveInput(next.liveWebCheck)
       }
     })
@@ -50,6 +52,7 @@ export function App(): JSX.Element {
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
       pace: paceInput,
+      transcriptRetentionMin: retentionInput,
       liveWebCheck: liveInput,
     })
     setApiKeyInput("")
@@ -60,7 +63,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Fact Check Lens</h1>
-      <p className="muted small">v1.2.0 · precise verdicts · balanced · watch bezel + button</p>
+      <p className="muted small">v1.3.0 · precise verdicts · balanced · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · checking a claim…" : ""}
@@ -227,9 +230,21 @@ export function App(): JSX.Element {
         </section>
       )}
 
-      {(hasTranscript || state.interim) && (
+      {(hasTranscript || state.interim || state.listening || state.paused) && (
         <section>
-          <h2>Transcript</h2>
+          <h2>Transcript (last 2 minutes only)</h2>
+          <p className="muted small">
+            Heard words are never saved. They auto-delete after{" "}
+            {state.transcriptRetentionMin === 0
+              ? "each card"
+              : `${state.transcriptRetentionMin} minutes`}
+            , and always when you press Stop. Only cards are kept.
+          </p>
+          <div className="row">
+            <button type="button" onClick={() => mentra.send("clear-transcript", {})}>
+              Clear heard words now
+            </button>
+          </div>
           <div className="transcript">
             {state.lines.map((line, i) => (
               <p key={i}>
@@ -333,6 +348,19 @@ export function App(): JSX.Element {
             <option value={90}>90 seconds</option>
           </select>
         </label>
+        <label>
+          Keep heard words for
+          <select value={retentionInput} onChange={(e) => setRetentionInput(Number(e.target.value))}>
+            <option value={10}>10 minutes, then auto-delete (default)</option>
+            <option value={2}>2 minutes, then auto-delete</option>
+            <option value={0}>Don&apos;t keep — clear after each card</option>
+          </select>
+        </label>
+        <p className="muted small">
+          Heard words are kept only in memory, never saved on the phone,
+          and are auto-deleted after the time above (and always when you
+          press Stop). Only cards are kept in history.
+        </p>
         <div className="row">
           <button type="button" className="primary" onClick={saveSettings}>
             Save settings

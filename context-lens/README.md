@@ -193,3 +193,7 @@ off to double the interval and keeps listening.
   at a public HTTPS URL would require renaming it to start with that
   domain reversed (e.g. `alice.github.io` → `io.github.alice.*`). The
   relay/dev install route is exempt from that rule.
+
+## Privacy (v1.3.0)
+
+Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Any transcript saved by an older version is purged on first load. Only cards are kept.

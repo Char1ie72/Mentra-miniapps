@@ -10,7 +10,7 @@
  * fairly-stated alternative view. Shown paged on the lens, pages
  * auto-advancing hands-free (default 15 seconds per page) before
  * auto-hiding back to a minimal listening indicator — heard words are
- * never shown on the lens, transcript is phone-UI only. It never
+ * never shown on the lens, only the last ~2 minutes show in the phone UI. It never
  * listens by default and never starts on its own. NO_CARD (nothing
  * shown) when there is no checkable claim — chat, music, adverts.
  *
@@ -20,7 +20,10 @@
  * and stay neutral with no partisan leaning. Treat cards as a prompt
  * to check, not gospel.
  *
- * Privacy: while listening, chunks of transcript (the last ~300 words)
+ * Privacy: heard words are memory-only, never persisted, auto-delete
+ * after the retention setting (default 10 minutes; 0 = cleared after
+ * each card), and are cleared on Stop; any transcript an old version
+ * saved is purged on load. While listening, chunks of transcript (the last ~300 words)
  * are sent to Google's Gemini API using the user's own API key (entered
  * in the phone UI Settings, stored in session.storage, never bundled
  * with the app, never sent back to the UI layer). Stop listening any
@@ -77,6 +80,10 @@ const LENS_LINES_PER_PAGE = 5
 const MIN_NEW_WORDS = 10
 /** Words of recent transcript sent as context with each request. */
 const CONTEXT_WORDS = 300
+/** Heard words are memory-only and auto-deleted after this many
+ *  minutes (rolling). 0 = don't keep: cleared after each card. */
+const DEFAULT_RETENTION_MIN = 10
+const ALLOWED_RETENTION_MIN = [0, 2, 10]
 /** Bezel command notifications are debounced so one turn can't skip pages. */
 const BEZEL_DEBOUNCE_MS = 250
 /** Seconds auto-paging pauses after a bezel page turn (at least). */
@@ -92,8 +99,11 @@ const STORAGE_KEYS = {
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
   pace: "pace",
+  transcriptRetentionMin: "transcriptRetentionMin",
+  // Legacy key from versions that persisted the transcript. Only ever
+  // overwritten with "" now, to purge anything an old version saved.
+  legacyTranscript: "lastTranscript",
   liveWebCheck: "liveWebCheck",
-  transcript: "lastTranscript",
   cards: "lastCards",
 } as const
 
@@ -217,6 +227,7 @@ registerMiniapp(async (session) => {
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
   let pace: "fast" | "normal" = "fast"
+  let transcriptRetentionMin = DEFAULT_RETENTION_MIN
   let liveWebCheck = false
   let liveWebNote = ""
   let liveWebDisabledSession = false
@@ -270,6 +281,57 @@ registerMiniapp(async (session) => {
     return Math.max(0, totalWords() - coveredWords)
   }
 
+  /**
+   * Privacy: heard words live only in memory, never in storage.
+   * Rolling auto-delete: lines older than the retention setting are
+   * dropped (default 10 minutes). Retention 0 ("don't keep") drops
+   * everything already covered by a card straight away, and anything
+   * still uncovered after 2 minutes at most, so speech is only held
+   * long enough to make the next card. Returns true if lines changed.
+   */
+  function pruneTranscript(now = Date.now()): boolean {
+    const cutoff =
+      transcriptRetentionMin === 0
+        ? now - 2 * 60_000
+        : now - transcriptRetentionMin * 60_000
+    let remove = 0
+    let removedWords = 0
+    while (remove < lines.length) {
+      const line = lines[remove]
+      const coveredLine =
+        transcriptRetentionMin === 0 &&
+        removedWords + countWords(line.text) <= coveredWords
+      if (line.at >= cutoff && !coveredLine) break
+      removedWords += countWords(line.text)
+      remove += 1
+    }
+    if (remove === 0) return false
+    lines = lines.slice(remove)
+    coveredWords = Math.max(0, coveredWords - removedWords)
+    return true
+  }
+
+  /** Clear heard words now. Cards/history are kept. Any card request
+   *  still in flight is discarded so cleared speech makes no card. */
+  function clearTranscript(): void {
+    lines = []
+    interim = ""
+    coveredWords = 0
+    listeningSession += 1
+    notice = "Heard words cleared."
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Lines the phone UI may show: only the last ~2 minutes, and none
+   *  at all when retention is 0. The full retained window is never
+   *  displayed. */
+  function visibleLines(): TranscriptLine[] {
+    if (transcriptRetentionMin === 0) return []
+    const cutoff = Date.now() - 2 * 60_000
+    return lines.filter((l) => l.at >= cutoff)
+  }
+
   function currentCard(): InfoCard | null {
     return cards.find((c) => c.id === currentCardId) ?? null
   }
@@ -304,8 +366,8 @@ registerMiniapp(async (session) => {
       listening,
       paused,
       thinking,
-      lines,
-      interim,
+      lines: visibleLines(),
+      interim: transcriptRetentionMin === 0 ? "" : interim,
       cards,
       currentCardId,
       error,
@@ -316,6 +378,7 @@ registerMiniapp(async (session) => {
       cardShowSec,
       lensDensity,
       pace,
+      transcriptRetentionMin,
       liveWebCheck,
       liveWebNote,
       lastCheckResult,
@@ -512,8 +575,10 @@ registerMiniapp(async (session) => {
 
   async function persistSession(): Promise<void> {
     try {
+      // Cards only. Heard words are NEVER persisted; the legacy
+      // transcript key is overwritten empty to purge old saves.
       await session.storage.setMultiple({
-        [STORAGE_KEYS.transcript]: JSON.stringify(lines),
+        [STORAGE_KEYS.legacyTranscript]: "",
         [STORAGE_KEYS.cards]: JSON.stringify(cards),
       })
     } catch {
@@ -546,18 +611,8 @@ registerMiniapp(async (session) => {
         pace = stored[STORAGE_KEYS.pace] as "fast" | "normal"
       }
       liveWebCheck = stored[STORAGE_KEYS.liveWebCheck] === "1"
-      const rawTranscript = stored[STORAGE_KEYS.transcript]
-      if (rawTranscript) {
-        const parsed: unknown = JSON.parse(rawTranscript)
-        if (Array.isArray(parsed)) {
-          lines = parsed.filter(
-            (l): l is TranscriptLine =>
-              typeof l === "object" &&
-              l !== null &&
-              typeof (l as TranscriptLine).text === "string",
-          )
-        }
-      }
+      const storedRetention = Number(stored[STORAGE_KEYS.transcriptRetentionMin])
+      if (ALLOWED_RETENTION_MIN.includes(storedRetention)) transcriptRetentionMin = storedRetention
       const rawCards = stored[STORAGE_KEYS.cards]
       if (rawCards) {
         const parsed: unknown = JSON.parse(rawCards)
@@ -585,7 +640,11 @@ registerMiniapp(async (session) => {
       // Restored speech has already been covered; only NEW speech after
       // the user presses Start can trigger a card. Listening never
       // resumes on its own.
-      coveredWords = totalWords()
+      // Heard words are never restored: any transcript an old
+      // version saved is purged, not loaded.
+      lines = []
+      coveredWords = 0
+      void session.storage.set(STORAGE_KEYS.legacyTranscript, "").catch(() => undefined)
     } catch {
       // First run / unreadable storage: start clean.
     }
@@ -616,6 +675,7 @@ registerMiniapp(async (session) => {
     lastCheckAt = Date.now()
 
     unsubscribeTranscription = session.transcription.on((data) => {
+      pruneTranscript()
       const text = data.text.trim()
       if (!text) return
       if (data.isFinal) {
@@ -682,7 +742,10 @@ registerMiniapp(async (session) => {
       unsubscribeTranscription()
       unsubscribeTranscription = null
     }
+    // Heard words do not outlive Stop.
+    lines = []
     interim = ""
+    coveredWords = 0
     hideCardFromLens()
     void persistSession()
     pushState()
@@ -711,6 +774,7 @@ registerMiniapp(async (session) => {
   // ---- Gemini card generation -------------------------------------------
 
   function recentContext(): string {
+    pruneTranscript()
     const all = lines.map((l) => l.text).join(" ")
     const words = all.split(/\s+/).filter(Boolean)
     return words.slice(-CONTEXT_WORDS).join(" ")
@@ -835,6 +899,7 @@ registerMiniapp(async (session) => {
       if (sessionAtRequest !== listeningSession || !listening) return // paused/stopped mid-request
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
+      pruneTranscript()
       nextCheckAt = Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000)
       lastRawReply = text.replace(/\s+/g, " ").slice(0, 120)
       lastCheckAt = Date.now()
@@ -1017,6 +1082,7 @@ registerMiniapp(async (session) => {
   // real gates are nextCheckAt, enough new speech, and no request in
   // flight (all checked inside requestCard).
   setInterval(() => {
+    if (pruneTranscript()) pushState()
     if (!listening || thinking) return
     if (Date.now() < nextCheckAt) return
     if (newWords() < MIN_NEW_WORDS) {
@@ -1226,7 +1292,7 @@ registerMiniapp(async (session) => {
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-card", ({id}) => showCard(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace, liveWebCheck: newLive}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace, liveWebCheck: newLive, transcriptRetentionMin: newRetention}) => {
     // An empty key field means "keep the stored key" so reopening Settings
     // and only changing the model never wipes the key.
     if (newKey.trim()) apiKey = newKey.trim()
@@ -1238,6 +1304,8 @@ registerMiniapp(async (session) => {
     }
     if (newPace === "fast" || newPace === "normal") pace = newPace
     if (typeof newLive === "boolean") { liveWebCheck = newLive; liveWebDisabledSession = false; liveWebNote = "" }
+    if (ALLOWED_RETENTION_MIN.includes(newRetention)) transcriptRetentionMin = newRetention
+    pruneTranscript()
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.apiKey]: apiKey,
@@ -1246,6 +1314,8 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
         [STORAGE_KEYS.pace]: pace,
+        [STORAGE_KEYS.transcriptRetentionMin]: String(transcriptRetentionMin),
+        [STORAGE_KEYS.legacyTranscript]: "",
         [STORAGE_KEYS.liveWebCheck]: liveWebCheck ? "1" : "0",
       })
       .catch(() => undefined)
@@ -1260,6 +1330,7 @@ registerMiniapp(async (session) => {
   })
 
   ui.on("clear-all", () => clearAll())
+  ui.on("clear-transcript", () => clearTranscript())
 
   ui.on("share-card", ({id}) => {
     const card = cards.find((c) => c.id === id)

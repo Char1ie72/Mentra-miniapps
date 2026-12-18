@@ -48,6 +48,9 @@ export interface AppState {
   /** Seconds between automatic suggestion checks while listening. */
   intervalSec: number
   pace: "fast" | "normal"
+  /** Minutes heard words are kept in memory only (0 = don't keep:
+   *  cleared after each card). Never persisted. Default 10. */
+  transcriptRetentionMin: number
   /** Seconds each card page stays on the lens before auto-advancing
    *  to the next page (card auto-hides after the last page). */
   cardShowSec: number
@@ -103,8 +106,10 @@ export interface Channels {
   "stop-listening": Record<string, never>
   /** Force a fresh set of suggestions straight away ("More ideas"). */
   "more-ideas": Record<string, never>
-  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"}
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
+  /** Clear heard words now (cards/history are kept). */
+  "clear-transcript": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
   "next-page": Record<string, never>

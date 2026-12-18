@@ -64,3 +64,7 @@ Allow microphone + notifications, paste your Gemini key in Settings.
 
 Package: `io.github.char1ie72.wingman` · v1.1.2.
 No API key is bundled with this app.
+
+## Privacy (v1.2.0)
+
+Heard words are never shown or saved. They stay in memory only, auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Only suggestion cards are kept.

@@ -69,3 +69,7 @@ Allow microphone + notifications, paste your Gemini key in Settings.
 
 Package: `io.github.char1ie72.fact_check` · v1.2.0.
 No API key is bundled with this app.
+
+## Privacy (v1.3.0)
+
+Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Any transcript saved by an older version is purged on first load. Only fact-check cards are kept.

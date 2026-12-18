@@ -67,6 +67,9 @@ export interface AppState {
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
   pace: "fast" | "normal"
+  /** Minutes heard words are kept in memory only (0 = don't keep:
+   *  cleared after each card). Never persisted. Default 10. */
+  transcriptRetentionMin: number
   /** Live web check (Google Search grounding). Default OFF: not on
    *  Gemini free tier for Gemini 3 models; needs billing-enabled key. */
   liveWebCheck: boolean
@@ -116,8 +119,10 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "check-now": Record<string, never>
-  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; liveWebCheck: boolean}
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; liveWebCheck: boolean; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
+  /** Clear heard words now (cards/history are kept). */
+  "clear-transcript": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
   "next-page": Record<string, never>
