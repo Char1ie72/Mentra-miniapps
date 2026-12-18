@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens (only when you start it) and shows cards that expand on what is being discussed with background and facts that were not said on your glasses lens. Turn your Galaxy Watch bezel to page through a card. Uses your own free Gemini API key.",
+  "description": "Listens (only when you start it) and shows cards that expand on what is being discussed with background and facts that were not said on your glasses lens. Turn your Galaxy Watch bezel to page through a card. Uses your own free Gemini API key. Cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.5.0"
+  "version": "1.6.0"
 }

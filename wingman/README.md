@@ -34,8 +34,8 @@ actually say, and one useful fact.
 5. Nothing worth adding = no card. If the conversation seems private,
    personal, distressing, medical, financial, or about someone present
    in a sensitive way, Wingman sits it out and shows nothing.
-6. The phone UI keeps the suggestion-card history and a request
-   counter. **No transcript is shown or stored** — what was heard lives
+6. The phone UI shows recent suggestion cards (memory-only,
+   auto-deleting — see Privacy) and a request counter. **No transcript is shown or stored** — what was heard lives
    only in memory while listening and is cleared when you stop.
 
 ## Honest limits
@@ -62,9 +62,9 @@ https://char1ie72.github.io/Mentra-miniapps/wingman/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.wingman` · v1.1.2.
+Package: `io.github.char1ie72.wingman` · v1.3.0.
 No API key is bundled with this app.
 
-## Privacy (v1.2.0)
+## Privacy (v1.3.0)
 
-Heard words are never shown or saved. They stay in memory only, auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Only suggestion cards are kept.
+Heard words are never shown or saved. They stay in memory only, auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Cards are memory-only too, never saved, and auto-delete on the same setting (on Don't keep, a card is deleted as soon as it leaves the lens); **Clear cards now** wipes them instantly. Any transcript/cards saved by an older version are purged on first load.

@@ -1,1 +1,39 @@
-{"$schema":"./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json","description":"Driving sat-nav on your glasses lens: set the destination on your phone before you drive, then one clear instruction at a time \u2014 arrow, distance, turn, ETA, miles left and speed. Turn your Galaxy Watch bezel to preview the next or previous turn. OpenStreetMap search and OSRM routing, no API key. Watch button tap starts/stops a route already planned on the phone; long press repeats the current instruction.","entry":{"background":"background/index.js","ui":"ui/index.html"},"hardwareRequirements":[{"description":"Shows one driving instruction at a time on the lens.","level":"REQUIRED","type":"DISPLAY"},{"description":"Optional glasses input if Mentra delivers it; search is phone-based; start/stop is phone or watch button tap (planned route only), repeat-current is watch long press, and turn preview is by Galaxy Watch bezel.","level":"OPTIONAL","type":"BUTTON"}],"icon":"icon.png","minHostVersion":"1.42.0","name":"Sat Nav","packageName":"io.github.char1ie72.sat_nav","permissions":[{"description":"Phone GPS for driving directions: finding where you are, counting down to each turn, speed, ETA and re-routing if you miss a turn. Coordinates are sent only to Photon and OpenStreetMap Nominatim (place search) and OSRM (routing), only while you search, plan or navigate.","required":true,"type":"LOCATION"},{"description":"Receives Galaxy Watch bezel commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP / G1_SCROLL_TOP, so you can preview turns on the lens from your watch. G1_TOGGLE (watch button tap: start/stop a route already planned on the phone) and G1_AI (watch button long press: repeat current instruction) are also acted on. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.","required":true,"type":"READ_NOTIFICATIONS"}],"sdkVersion":"0.3.0","type":"standard","version":"1.0.2"}
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Driving sat-nav on your glasses lens: set the destination on your phone before you drive, then one clear instruction at a time \u2014 arrow, distance, turn, ETA, miles left and speed. Turn your Galaxy Watch bezel to preview the next or previous turn. OpenStreetMap search and OSRM routing, no API key. Watch button tap starts/stops a route already planned on the phone; long press repeats the current instruction. Favourites are kept; recent places and search results are memory-only and auto-delete after 10 minutes.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows one driving instruction at a time on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Optional glasses input if Mentra delivers it; search is phone-based; start/stop is phone or watch button tap (planned route only), repeat-current is watch long press, and turn preview is by Galaxy Watch bezel.",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Sat Nav",
+  "packageName": "io.github.char1ie72.sat_nav",
+  "permissions": [
+    {
+      "description": "Phone GPS for driving directions: finding where you are, counting down to each turn, speed, ETA and re-routing if you miss a turn. Coordinates are sent only to Photon and OpenStreetMap Nominatim (place search) and OSRM (routing), only while you search, plan or navigate.",
+      "required": true,
+      "type": "LOCATION"
+    },
+    {
+      "description": "Receives Galaxy Watch bezel commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP / G1_SCROLL_TOP, so you can preview turns on the lens from your watch. G1_TOGGLE (watch button tap: start/stop a route already planned on the phone) and G1_AI (watch button long press: repeat current instruction) are also acted on. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.0.3"
+}

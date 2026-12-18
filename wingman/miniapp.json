@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens (only when you start it) to a conversation and shows natural lines you could say to join in, plus one useful fact, on the lens. Turn your Galaxy Watch bezel to page. Uses your own free Gemini API key; transcript is never stored beyond the listening session.",
+  "description": "Listens (only when you start it) to a conversation and shows natural lines you could say to join in, plus one useful fact, on the lens. Turn your Galaxy Watch bezel to page. Uses your own free Gemini API key; transcript is never stored beyond the listening session. Cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.2.0"
+  "version": "1.3.0"
 }

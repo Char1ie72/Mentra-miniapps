@@ -60,8 +60,11 @@ on them and no tap instructions appear on the lens.
 
 Your GPS coordinates are sent **only** to Nominatim (when you search)
 and OSRM (when you plan, start or re-route) — that's how search bias
-and directions work. Recent places, favourites and your last
-destination are stored on the phone only. Location is subscribed only
+and directions work. Favourites are stored on the phone only and kept
+until removed; recent places, search results and the current
+destination are memory-only (v1.0.3) — recents/results auto-delete
+after 10 minutes, and recents/destination saved by older versions are
+purged on load. Location is subscribed only
 while navigating, plus a one-shot fix for search/route start. Nothing
 else is stored or sent anywhere. The watch bridge reads only
 the G1_SCROLL_* / G1_TOGGLE / G1_AI command notifications; all other

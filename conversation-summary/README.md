@@ -1,4 +1,4 @@
-# Conversation Summary — Mentra miniapp (v0.3.0)
+# Conversation Summary — Mentra miniapp (v0.3.1)
 
 A Mentra miniapp for display glasses (built/tested against the Even Realities
 G1 profile): it listens to a conversation, transcribes it, and when you end
@@ -45,10 +45,14 @@ typed channel bus (`src/shared/channels.ts`).
   "Don't keep" (deleted right after the summary is made, or on ending
   without one) in Settings. Pausing and watch long-press interim
   summaries never delete them; starting a new session clears the old
-  transcript; "Clear heard words now" clears them immediately. Only
-  the summary, model, retention setting and API key persist
-  (`session.storage`), so reopening the miniapp restores the summary,
-  and any transcript an old version saved is purged on load. Errors
+  transcript; "Clear heard words now" clears them immediately.
+  Summary cards (final and interim) are memory-only too (v0.3.1) and
+  auto-delete on the same retention setting, rolling from when each
+  was made — "Don't keep" gives a summary 2 minutes to read/copy/share
+  first, and "Clear summary now" deletes them immediately. Only the
+  model, retention setting and API key persist (`session.storage`);
+  any transcript or summary an old version saved is purged on load
+  and never restored. Errors
   (missing key, rate limit, bad key/model, timeout) keep the heard
   words until the auto-delete time and offer "Summarise again".
 
@@ -152,11 +156,12 @@ Nothing has been hosted or published for this prototype.
 - Phone notifications are read only to match Galaxy Watch bezel command
   titles (`G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`); every
   other notification is ignored and never stored, shown or sent anywhere.
-- The API key, retention setting and last summary are stored locally on
-  the phone in the miniapp's `session.storage` namespace; heard words
-  are never stored and auto-delete after you end (see above). "Clear
-  heard words now" wipes them immediately; "Clear transcript &
-  summary" wipes both (the key stays until you replace it).
+- The API key, model and retention setting are stored locally on the
+  phone in the miniapp's `session.storage` namespace; heard words and
+  summary cards are never stored and auto-delete (see above). "Clear
+  heard words now" / "Clear summary now" wipe them immediately;
+  "Clear transcript & summary" wipes both (the key stays until you
+  replace it).
 - Be considerate: tell people you're transcribing a conversation with
   them.
 
@@ -172,8 +177,8 @@ Nothing has been hosted or published for this prototype.
   reads `session.capabilities.display` for the real size), and background
   `fetch` (the host polyfill provides it per the SDK docs) all need a
   first on-device run to confirm.
-- One conversation at a time; only the most recent summary is kept, and
-  the transcript is memory-only until it auto-deletes after ending. No
+- One conversation at a time; summary cards and the transcript are
+  memory-only until they auto-delete (see above). No
   speaker diarisation labels in v1 (transcription is
   auto-language-detect; final lines are timestamped).
 - Very long conversations are sent to Gemini in one request; free-tier

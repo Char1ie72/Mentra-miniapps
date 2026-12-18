@@ -36,7 +36,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Astro Assistant 2</h1>
-      <p className="muted small">v1.1.1 · watch bezel + button</p>
+      <p className="muted small">v1.1.2 · watch bezel + button</p>
       <p className="status">
         {state.locationSource === "gps" && state.lat !== null
           ? `GPS ${state.lat.toFixed(2)}, ${state.lon?.toFixed(2)}`
@@ -220,7 +220,10 @@ export function App(): JSX.Element {
         <p className="muted small">
           No API keys needed. Location (rounded to ~1 km) is sent only to
           Open-Meteo for the cloud forecast. Positions are approximate,
-          planning-grade maths.
+          planning-grade maths. No cards, history or recents are saved:
+          tonight and targets are worked out live, the cached forecast
+          auto-deletes after 10 minutes and is fetched fresh, and only
+          your settings here (manual location, auto-page) are kept.
         </p>
       </section>
     </div>

@@ -8,6 +8,10 @@
 export interface Place {
   /** Stable key from rounded coordinates. */
   id: string
+  /** Unix ms when added to recents (recents only; favourites and the
+   *  current destination carry no timestamp and never expire).
+   *  A recent auto-deletes 10 minutes after this, rolling. */
+  addedAt?: number
   /** Short name, e.g. "Peterborough Cathedral". */
   name: string
   /** Rest of the address, e.g. "Gravel Walk, Peterborough, PE1 1XS". */
@@ -39,7 +43,9 @@ export interface AppState {
   destination: Place | null
   searchResults: Place[]
   searchQuery: string
+  /** Memory-only, each auto-deleting 10 minutes after selection. */
   recents: Place[]
+  /** Intentionally saved by the user; kept until removed. */
   favourites: Place[]
   /** Planned route summary (null until a route is fetched). */
   routeDistanceM: number | null

@@ -40,7 +40,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Karaoke Lens</h1>
-      <p className="muted small">v1.0.1 · lyrics on the lens, in time with the song</p>
+      <p className="muted small">v1.0.2 · lyrics on the lens, in time with the song</p>
       <p className="status">
         {song
           ? `${state.playing ? "▶" : state.finished ? "♪ finished" : "⏸"} ${song.title} — ${song.artist}`
@@ -177,6 +177,11 @@ export function App(): JSX.Element {
       {state.recents.length > 0 && (
         <section>
           <h2>Recent songs</h2>
+          <p className="muted small">
+            Kept in memory only — each recent auto-deletes 10 minutes
+            after you loaded it. The song you are singing is not
+            affected.
+          </p>
           {state.recents.map((r) => (
             <div key={r.id} className="card">
               <p className="card-title">
@@ -238,7 +243,8 @@ export function App(): JSX.Element {
       <p className="muted small">
         Lyrics come from LRCLIB (lrclib.net), a free community lyrics
         database, fetched when you search — nothing is bundled in the
-        app. Timing depends on the version the lyrics were synced to,
+        app. Search results and recent songs are memory-only and
+        auto-delete after 10 minutes; only your pace setting is saved. Timing depends on the version the lyrics were synced to,
         so use the offset or bezel if a line drifts.
       </p>
       <p className="muted small">

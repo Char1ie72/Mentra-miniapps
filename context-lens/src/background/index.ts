@@ -9,10 +9,12 @@
  * auto-hiding back to a minimal listening
  * indicator — heard words are never shown on the lens, only the last ~2 minutes show in the phone UI. It never listens by default and never starts on its own.
  *
- * Privacy: heard words are memory-only, never persisted, auto-delete
- * after the retention setting (default 10 minutes; 0 = cleared after
- * each card), and are cleared on Stop; any transcript an old version
- * saved is purged on load. While listening, chunks of transcript (the last ~800 words) are
+ * Privacy: heard words and cards are memory-only, never persisted,
+ * and auto-delete after the retention setting (default 10 minutes,
+ * or 2; 0 = don't keep: heard words cleared after each card, a card
+ * kept only while on the lens then deleted). Heard words are cleared
+ * on Stop; any transcript/cards an old version saved are purged on
+ * load. While listening, chunks of transcript (the last ~800 words) are
  * sent to Google's Gemini API using the user's own API key (entered in the
  * phone UI Settings, stored in session.storage, never bundled with the
  * app, never sent back to the UI layer). Stop listening any time; nothing
@@ -98,8 +100,10 @@ const STALE_NEW_WORDS = 30
 const FAST_CARD_MAX_SHOW_MS = 20_000
 /** Fast pace: per-page cap, whatever the Settings value says. */
 const FAST_PAGE_MAX_SEC = 8
-/** Heard words are memory-only and auto-deleted after this many
- *  minutes (rolling). 0 = don't keep: cleared after each card. */
+/** Heard words AND cards are memory-only and auto-deleted after
+ *  this many minutes (rolling). 0 = don't keep: heard words are
+ *  cleared after each card and a card is kept only while it is on
+ *  the lens, then deleted as soon as it leaves/auto-hides. */
 const DEFAULT_RETENTION_MIN = 10
 const ALLOWED_RETENTION_MIN = [0, 2, 10]
 /** Bezel command notifications are debounced so one turn can't skip pages. */
@@ -118,10 +122,10 @@ const STORAGE_KEYS = {
   lensDensity: "lensDensity",
   pace: "pace",
   transcriptRetentionMin: "transcriptRetentionMin",
-  // Legacy key from versions that persisted the transcript. Only ever
-  // overwritten with "" now, to purge anything an old version saved.
+  // Legacy keys from versions that persisted heard words/cards.
+  // Only ever overwritten with "" now, to purge old saves on load.
   legacyTranscript: "lastTranscript",
-  cards: "lastCards",
+  legacyCards: "lastCards",
 } as const
 
 const CARD_PROMPT = `You are a quiet context assistant listening through smart glasses. Today is {TODAY}. You have NO live browsing and a knowledge cutoff: recent/breaking detail beyond it must be flagged uncertain, never presented as checked fact. The transcript may contain recognition errors; do not invent facts, figures, dates, names or personal details about speakers. If a key name/number sounds garbled, say so and lower confidence. Give a figure/date only if you are confident it is correct; otherwise omit it or say "around" with the uncertainty clear. Exact names and dates matter: check spelling against the transcript, do not substitute a similar-sounding person/place.
@@ -316,7 +320,8 @@ registerMiniapp(async (session) => {
     return true
   }
 
-  /** Clear heard words now. Cards/history are kept. Any card request
+  /** Clear heard words now. Cards are kept (subject to their own
+   *  auto-delete). Any card request
    *  still in flight is discarded so cleared speech makes no card. */
   function clearTranscript(): void {
     lines = []
@@ -357,6 +362,59 @@ registerMiniapp(async (session) => {
       cardPages = card.keyPoint ? [...headline.slice(0,1), ...headline.slice(1), ...rest] : paginate(`${card.title}\n${card.body}`, lensWidth(), LENS_LINES_PER_PAGE)
     }
     page = Math.min(page, Math.max(cardPages.length - 1, 0))
+  }
+
+  /**
+   * Privacy: cards are memory-only, never persisted, and rolling
+   * auto-delete on the same retention setting as heard words
+   * (default 10 minutes, or 2). Retention 0 ("don't keep") keeps
+   * only the current card and only while it is on the lens: every
+   * older card goes straight away, and the current card is deleted
+   * as soon as it leaves the lens / auto-hides (see hideCardFromLens
+   * and the card page timer). An expired current card is removed
+   * from the lens too. Returns true if any card was deleted.
+   */
+  function pruneCards(now = Date.now()): boolean {
+    if (cards.length === 0) return false
+    const kept =
+      transcriptRetentionMin === 0
+        ? cardOnLens && currentCardId !== null
+          ? cards.filter((c) => c.id === currentCardId)
+          : []
+        : cards.filter((c) => c.at > now - transcriptRetentionMin * 60_000)
+    if (kept.length === cards.length) return false
+    const currentRemoved =
+      currentCardId !== null && !kept.some((c) => c.id === currentCardId)
+    cards = kept
+    if (currentRemoved) {
+      cancelCardPageTimer()
+      cardOnLens = false
+      cardShownAt = 0
+      currentCardId = cards[0]?.id ?? null
+      page = 0
+      refreshCardPages()
+    }
+    return true
+  }
+
+  /** Prune expired cards; if any went, refresh phone UI and lens. */
+  function expireCards(): void {
+    if (!pruneCards()) return
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Clear cards now. Listening and heard words are untouched. */
+  function clearCards(): void {
+    cards = []
+    currentCardId = null
+    hideCardFromLens()
+    cardPages = []
+    page = 0
+    notice = "Cards cleared."
+    void purgeLegacyStorage()
+    pushState()
+    renderStatusLens()
   }
 
   // ---- state push -------------------------------------------------------
@@ -546,7 +604,7 @@ registerMiniapp(async (session) => {
       // ~20s so it cannot still be showing an old news item.
       const remaining = cardShownAt + FAST_CARD_MAX_SHOW_MS - Date.now()
       if (remaining <= 0) {
-        cardOnLens = false
+        hideCardFromLens()
         pushState()
         renderStatusLens()
         return
@@ -563,8 +621,7 @@ registerMiniapp(async (session) => {
           renderStatusLens()
           armCardPageTimer()
         } else {
-          cardOnLens = false
-          cardShownAt = 0
+          hideCardFromLens()
           pushState()
           renderStatusLens()
         }
@@ -586,17 +643,21 @@ registerMiniapp(async (session) => {
     cancelCardPageTimer()
     cardOnLens = false
     cardShownAt = 0
+    // Leaving the lens deletes the card under "don't keep" (and
+    // prunes any expired cards under 2/10 minutes).
+    pruneCards()
   }
 
   // ---- persistence ------------------------------------------------------
 
-  async function persistSession(): Promise<void> {
+  /** Cards/heard words are memory-only: nothing is persisted. This
+   *  only overwrites the legacy saved-transcript/cards keys empty,
+   *  purging anything an old version saved. */
+  async function purgeLegacyStorage(): Promise<void> {
     try {
-      // Cards only. Heard words are NEVER persisted; the legacy
-      // transcript key is overwritten empty to purge old saves.
       await session.storage.setMultiple({
         [STORAGE_KEYS.legacyTranscript]: "",
-        [STORAGE_KEYS.cards]: JSON.stringify(cards),
+        [STORAGE_KEYS.legacyCards]: "",
       })
     } catch {
       // Storage is best-effort; the in-memory state still works.
@@ -627,36 +688,20 @@ registerMiniapp(async (session) => {
       if (stored[STORAGE_KEYS.pace] === "normal" || stored[STORAGE_KEYS.pace] === "fast") pace = stored[STORAGE_KEYS.pace] as "fast" | "normal"
       const storedRetention = Number(stored[STORAGE_KEYS.transcriptRetentionMin])
       if (ALLOWED_RETENTION_MIN.includes(storedRetention)) transcriptRetentionMin = storedRetention
-      const rawCards = stored[STORAGE_KEYS.cards]
-      if (rawCards) {
-        const parsed: unknown = JSON.parse(rawCards)
-        if (Array.isArray(parsed)) {
-          cards = parsed.filter(
-            (c): c is InfoCard =>
-              typeof c === "object" &&
-              c !== null &&
-              typeof (c as InfoCard).title === "string" &&
-              typeof (c as InfoCard).body === "string",
-          )
-        }
-      }
-      if (cards.length > 0) {
-        currentCardId = cards[0].id
-        nextCardId = Math.max(...cards.map((c) => c.id)) + 1
-      }
-      // A restored card stays in phone-UI history only; it is not put
-      // back on the lens (cardOnLens starts false).
-      // Restored speech has already been covered; only NEW speech after
-      // the user presses Start can trigger a card. Listening never
-      // resumes on its own.
-      // Heard words are never restored: any transcript an old
-      // version saved is purged, not loaded.
-      lines = []
-      coveredWords = 0
-      void session.storage.set(STORAGE_KEYS.legacyTranscript, "").catch(() => undefined)
+      // Cards and heard words are memory-only and are never
+      // restored: anything an old version saved under the legacy
+      // keys is purged below, not loaded. Listening never resumes
+      // on its own.
     } catch {
       // First run / unreadable storage: start clean.
     }
+    cards = []
+    currentCardId = null
+    cardPages = []
+    page = 0
+    lines = []
+    coveredWords = 0
+    void purgeLegacyStorage()
     refreshCardPages()
     pushState()
     renderStatusLens()
@@ -667,7 +712,7 @@ registerMiniapp(async (session) => {
   /**
    * Start listening. With `resume` (watch button tap or phone Resume
    * after a pause) the paused session continues with its transcript,
-   * covered words and card history kept. Listening only ever starts
+   * covered words and cards kept (subject to auto-delete). Listening only ever starts
    * from an explicit phone/watch action — never by itself.
    */
   function startListening(resume = false): void {
@@ -685,6 +730,7 @@ registerMiniapp(async (session) => {
 
     unsubscribeTranscription = session.transcription.on((data) => {
       pruneTranscript()
+      expireCards()
       const text = data.text.trim()
       if (!text) return
       if (data.isFinal) {
@@ -719,7 +765,7 @@ registerMiniapp(async (session) => {
 
   /**
    * Pause (watch button tap): stop hearing, but keep the session —
-   * transcript and card history stay, resuming continues it. A request
+   * transcript and cards stay (subject to auto-delete), resuming continues it. A request
    * still in flight is discarded; nothing is sent while paused.
    */
   function pauseListening(): void {
@@ -734,7 +780,7 @@ registerMiniapp(async (session) => {
     }
     interim = ""
     hideCardFromLens()
-    void persistSession()
+    void purgeLegacyStorage()
     pushState()
     renderStatusLens()
   }
@@ -755,7 +801,7 @@ registerMiniapp(async (session) => {
     interim = ""
     coveredWords = 0
     hideCardFromLens()
-    void persistSession()
+    void purgeLegacyStorage()
     pushState()
     renderStatusLens()
   }
@@ -774,7 +820,7 @@ registerMiniapp(async (session) => {
     requestCount = 0
     coveredWords = 0
     startedAt = null
-    void persistSession()
+    void purgeLegacyStorage()
     pushState()
     renderStatusLens()
   }
@@ -797,6 +843,7 @@ registerMiniapp(async (session) => {
    * minimum-words threshold but still needs some new speech.
    */
   async function requestCard(force: boolean): Promise<void> {
+    expireCards()
     if (!listening || thinking) return
     if (force && newWords() === 0 && interim.trim()) { lines.push({at: Date.now(), text: interim.trim()}); interim = "" }
     if (newWords() === 0) {
@@ -813,6 +860,7 @@ registerMiniapp(async (session) => {
       error =
         "No Gemini API key saved yet. Paste your free key in Settings in the phone app — listening continues, but no cards until then."
       nextCheckAt = Date.now() + 15000
+      if (transcriptRetentionMin === 0) hideCardFromLens()
       lastCheckResult = "No Gemini key saved — paste it in Settings below"; lastCheckAt = Date.now()
       pushState()
       renderStatusLens()
@@ -923,7 +971,8 @@ registerMiniapp(async (session) => {
         page = 0
         refreshCardPages()
         showCurrentCardOnLens()
-        void persistSession()
+        pruneCards()
+        void purgeLegacyStorage()
       }
     } catch (err) {
       if (sessionAtRequest !== listeningSession) return // paused/stopped mid-request
@@ -941,6 +990,7 @@ registerMiniapp(async (session) => {
             : "Could not reach Gemini. Check the phone's internet connection. Still listening."
     } finally {
       if (myRequest === requestSeq) thinking = false
+      pruneCards()
       pushState()
       renderStatusLens()
     }
@@ -1009,7 +1059,10 @@ registerMiniapp(async (session) => {
   // real gates are nextCheckAt, enough new speech, and no request in
   // flight (all checked inside requestCard).
   setInterval(() => {
-    if (pruneTranscript()) pushState()
+    const transcriptChanged = pruneTranscript()
+    const cardsChanged = pruneCards()
+    if (transcriptChanged || cardsChanged) pushState()
+    if (cardsChanged) renderStatusLens()
     if (cardOnLens && pace === "fast" && cardShownAt > 0 && Date.now() - cardShownAt >= FAST_CARD_MAX_SHOW_MS) {
       hideCardFromLens()
       pushState()
@@ -1030,7 +1083,9 @@ registerMiniapp(async (session) => {
   // ---- paging -----------------------------------------------------------
 
   function setPage(next: number, pauseExtraSec = MANUAL_PAGE_PAUSE_SEC): void {
-    if (cardPages.length === 0) return
+    const beforeId = currentCardId
+    expireCards()
+    if (currentCardId !== beforeId || cardPages.length === 0) return
     page = Math.min(Math.max(next, 0), cardPages.length - 1)
     // Manual paging (re)shows the card and pauses auto-advance briefly:
     // this page gets extra time before the pages start turning again.
@@ -1050,8 +1105,8 @@ registerMiniapp(async (session) => {
 
 
   // ---- Galaxy Watch button: tap = start/pause, long press = AI -------
-  // G1_TOGGLE pauses without ending the session (transcript/history
-  // kept, resume continues); G1_AI is "Deepen now" now. If the
+  // G1_TOGGLE pauses without ending the session (transcript/cards kept
+  // subject to auto-delete, resume continues); G1_AI is "Deepen now" now. If the
   // app is paused/not started, G1_AI starts/resumes listening first and
   // then asks straight away when there is speech to work from; with
   // nothing heard yet it just starts listening and says so on the lens.
@@ -1090,6 +1145,7 @@ registerMiniapp(async (session) => {
   }
 
   function applyWatchCommand(command: WatchCommand): void {
+    expireCards()
     watchCount += 1
     lastWatchCommand = command
     lastWatchAt = Date.now()
@@ -1098,6 +1154,7 @@ registerMiniapp(async (session) => {
   }
 
   function applyBezelCommand(command: BezelCommand): void {
+    expireCards()
     bezelCount += 1
     lastBezelCommand = command
     lastBezelAt = Date.now()
@@ -1145,7 +1202,12 @@ registerMiniapp(async (session) => {
   })
 
   function showCard(id: number): void {
-    if (!cards.some((c) => c.id === id)) return
+    expireCards()
+    if (!cards.some((c) => c.id === id)) {
+      pushState()
+      renderStatusLens()
+      return
+    }
     currentCardId = id
     page = 0
     error = ""
@@ -1186,6 +1248,7 @@ registerMiniapp(async (session) => {
 
   session.input.onTouch((data) => {
     recordInput(data.kind)
+    expireCards()
     if (data.kind === "single_tap") {
       singleTapAction()
     } else if (data.kind === "triple_tap") {
@@ -1206,6 +1269,7 @@ registerMiniapp(async (session) => {
 
   // Kept for glasses that do have a physical button.
   session.input.onButtonPress((data) => {
+    expireCards()
     recordInput(data.pressType === "long" ? "button_long" : "button_short")
     if (data.pressType === "long") clearAll()
     else singleTapAction()
@@ -1214,9 +1278,13 @@ registerMiniapp(async (session) => {
   // ---- phone UI commands ------------------------------------------------
 
   ui.onOpen(() => {
+    expireCards()
     pushState()
   })
-  ui.on("request-state", () => pushState())
+  ui.on("request-state", () => {
+    expireCards()
+    pushState()
+  })
   ui.on("start-listening", () => startListening(paused))
   ui.on("stop-listening", () => stopListening())
   ui.on("deepen-now", () => void requestCard(true))
@@ -1237,6 +1305,7 @@ registerMiniapp(async (session) => {
     if (newPace === "fast" || newPace === "normal") pace = newPace
     if (ALLOWED_RETENTION_MIN.includes(newRetention)) transcriptRetentionMin = newRetention
     pruneTranscript()
+    pruneCards()
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.apiKey]: apiKey,
@@ -1247,6 +1316,7 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.pace]: pace,
         [STORAGE_KEYS.transcriptRetentionMin]: String(transcriptRetentionMin),
         [STORAGE_KEYS.legacyTranscript]: "",
+        [STORAGE_KEYS.legacyCards]: "",
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""
@@ -1261,8 +1331,10 @@ registerMiniapp(async (session) => {
 
   ui.on("clear-all", () => clearAll())
   ui.on("clear-transcript", () => clearTranscript())
+  ui.on("clear-cards", () => clearCards())
 
   ui.on("share-card", ({id}) => {
+    expireCards()
     const card = cards.find((c) => c.id === id)
     if (!card) return
     void session.system

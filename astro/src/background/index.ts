@@ -6,6 +6,13 @@
  * No API keys: Open-Meteo is keyless. Location is only sent to
  * Open-Meteo (rounded to ~1km) to fetch the forecast.
  *
+ * Privacy (v1.1.2): no cards, history or recents are saved — tonight,
+ * targets and the guide are computed live in memory (recomputed every
+ * 5 minutes). The only persisted data is settings (manual lat/lon,
+ * use-manual, auto-advance). The cached cloud forecast auto-deletes
+ * 10 minutes after it was fetched and is then refetched fresh; a
+ * stale phone-compass heading likewise expires after 10 minutes.
+ *
  * Galaxy Watch bezel paging (v1.1.0): the G1 Bezel phone companion posts
  * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
  * G1_SCROLL_TOP) when Charlie turns the watch bezel. Watch button
@@ -30,6 +37,8 @@ import {CATALOGUE, dwarfHints} from "../shared/catalogue"
 
 const STORAGE = {manualLat: "manualLat", manualLon: "manualLon", useManual: "useManual", autoAdvance: "autoAdvance"} as const
 const AUTO_ADVANCE_MS = 8_000
+/** Cached forecast / heading auto-delete after this long. */
+const CACHE_TTL_MS = 10 * 60_000
 const AUTO_PAUSE_MS = 30_000
 /** Bezel command notifications are debounced so one turn can't skip pages. */
 const WATCH_DEBOUNCE_MS = 250
@@ -72,6 +81,8 @@ registerMiniapp(async (session) => {
   let useManual = false
   let error = ""
   let headingDeg: number | null = null
+  let headingUpdatedAt: number | null = null
+  let weatherCacheTimer: ReturnType<typeof setTimeout> | null = null
   let selectedId: string | null = null
   let lensPage = 0
   let autoAdvance = true
@@ -359,8 +370,61 @@ registerMiniapp(async (session) => {
 
   // ---- weather (Open-Meteo, keyless) ------------------------------------
 
+  /** Delete a forecast cache older than the TTL. Returns true if it
+   *  expired. With refetch, a fresh forecast is fetched straight away
+   *  so the lens never sits on stale cloud data. */
+  function expireWeatherCache(refetch: boolean): boolean {
+    if (weather.fetchedAt === null) return false
+    if (Date.now() - weather.fetchedAt < CACHE_TTL_MS) return false
+    if (weatherCacheTimer !== null) clearTimeout(weatherCacheTimer)
+    weatherCacheTimer = null
+    weather = {
+      status: "idle", error: "", fetchedAt: null, hours: [],
+      currentCloud: null, bestWindow: "", score: null, dewRisk: "",
+    }
+    computeTonight() // verdict without the stale forecast
+    push()
+    if (refetch && lat !== null && lon !== null) void fetchWeather()
+    return true
+  }
+
+  function scheduleWeatherExpiry(): void {
+    if (weatherCacheTimer !== null) clearTimeout(weatherCacheTimer)
+    weatherCacheTimer = null
+    if (weather.fetchedAt === null) return
+    const remaining = weather.fetchedAt + CACHE_TTL_MS - Date.now()
+    if (remaining <= 0) {
+      expireWeatherCache(true)
+      return
+    }
+    const fetchedAt = weather.fetchedAt
+    weatherCacheTimer = setTimeout(() => {
+      weatherCacheTimer = null
+      // Never expire a newer forecast.
+      if (weather.fetchedAt !== fetchedAt) return
+      expireWeatherCache(true)
+    }, remaining)
+  }
+
+  /** Expiry sweep for timers missed while backgrounded: stale forecast
+   *  and stale compass heading both auto-delete after 10 minutes. */
+  function checkCacheExpiry(): void {
+    expireWeatherCache(true)
+    if (
+      headingDeg !== null &&
+      headingUpdatedAt !== null &&
+      Date.now() - headingUpdatedAt >= CACHE_TTL_MS
+    ) {
+      headingDeg = null
+      headingUpdatedAt = null
+      push()
+    }
+  }
+
   async function fetchWeather(): Promise<void> {
     if (lat === null || lon === null) return
+    // Never show a stale cache while the fresh forecast loads.
+    expireWeatherCache(false)
     weather = {...weather, status: "loading", error: ""}
     push()
     try {
@@ -398,7 +462,10 @@ registerMiniapp(async (session) => {
         windKmh: num("wind_speed_10m", i),
       }))
       weather = summariseWeather(hours)
+      scheduleWeatherExpiry()
     } catch (err) {
+      // A failed refetch must not resurrect a stale cache.
+      expireWeatherCache(false)
       weather = {
         ...weather, status: "error",
         error: err instanceof Error && err.message === "timeout"
@@ -517,6 +584,7 @@ registerMiniapp(async (session) => {
   let lastHeadingPush = 0
   session.heading.onUpdate((data) => {
     headingDeg = data.degrees
+    headingUpdatedAt = Date.now()
     const nowMs = Date.now()
     if (nowMs - lastHeadingPush < 1000) return
     lastHeadingPush = nowMs
@@ -679,8 +747,14 @@ registerMiniapp(async (session) => {
 
   // ---- UI commands --------------------------------------------------------
 
-  ui.onOpen(() => push())
-  ui.on("request-state", () => push())
+  ui.onOpen(() => {
+    checkCacheExpiry()
+    push()
+  })
+  ui.on("request-state", () => {
+    checkCacheExpiry()
+    push()
+  })
   ui.on("refresh", () => void refresh())
   ui.on("next-page", () => setPage(lensPage + 1))
   ui.on("prev-page", () => setPage(lensPage - 1))
@@ -709,6 +783,7 @@ registerMiniapp(async (session) => {
 
   // Periodic recompute so alt/az and "now" stay honest during a session.
   setInterval(() => {
+    checkCacheExpiry()
     if (lat !== null) {
       computeTonight()
       push()

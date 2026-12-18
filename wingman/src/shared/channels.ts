@@ -4,8 +4,8 @@
  *
  * Privacy shape: there is deliberately no transcript in AppState. Heard
  * words live only in background memory for the current listening session,
- * are cleared on Stop, and are never shown on the lens or phone. History
- * is suggestion cards only.
+ * are cleared on Stop, and are never shown on the lens or phone. Cards are memory-only too and
+ * auto-delete on the same retention setting.
  */
 
 export interface InfoCard {
@@ -30,12 +30,13 @@ export interface AppState {
   /** True only while the user has explicitly switched listening on. */
   listening: boolean
   /** True when a listening session is paused (watch button tap or
-   *  phone): transcript/history are kept and resuming continues it.
+   *  phone): transcript/cards are kept (subject to auto-delete) and resuming continues it.
    *  False when idle or fully stopped. */
   paused: boolean
   /** True while a Gemini card request is in flight. */
   thinking: boolean
-  /** Suggestion cards only, newest first. No transcript is kept. */
+  /** Suggestion cards only, newest first, memory-only: they
+   *  auto-delete on the retention setting and are never persisted. */
   cards: InfoCard[]
   currentCardId: number | null
   error: string
@@ -48,8 +49,9 @@ export interface AppState {
   /** Seconds between automatic suggestion checks while listening. */
   intervalSec: number
   pace: "fast" | "normal"
-  /** Minutes heard words are kept in memory only (0 = don't keep:
-   *  cleared after each card). Never persisted. Default 10. */
+  /** Minutes heard words and cards are kept in memory only
+   *  (0 = don't keep: heard words cleared after each card, a card
+   *  kept only while on the lens). Never persisted. Default 10. */
   transcriptRetentionMin: number
   /** Seconds each card page stays on the lens before auto-advancing
    *  to the next page (card auto-hides after the last page). */
@@ -108,8 +110,10 @@ export interface Channels {
   "more-ideas": Record<string, never>
   "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
-  /** Clear heard words now (cards/history are kept). */
+  /** Clear heard words now (cards are kept, subject to auto-delete). */
   "clear-transcript": Record<string, never>
+  /** Clear cards now (listening/heard words untouched). */
+  "clear-cards": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
   "next-page": Record<string, never>

@@ -36,11 +36,17 @@ export interface AppState {
   /** Minutes heard words are kept in memory after the conversation
    *  ends, then auto-deleted. 10 (default), 2, or 0 = don't keep
    *  (deleted right after the summary is made, or on ending without
-   *  one). Never pruned mid-session. */
+   *  one). Never pruned mid-session. Summary cards follow the same
+   *  setting from when each summary is made; 0 gives a summary a
+   *  2-minute viewing window to read/copy/share before it deletes. */
   transcriptRetentionMin: number
   /** Unix ms when the ended transcript will auto-delete, or null
    *  while a session is live / nothing is awaiting deletion. */
   transcriptDeleteAt: number | null
+  /** Unix ms when the final summary card will auto-delete, or null. */
+  summaryDeleteAt: number | null
+  /** Unix ms when the interim summary card will auto-delete, or null. */
+  interimSummaryDeleteAt: number | null
   startedAt: number | null
   page: number
   pageCount: number
@@ -77,10 +83,14 @@ export interface Channels {
   "summarise-again": Record<string, never>
   "save-settings": {apiKey: string; model: string; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
-  /** Clear heard words now; the summary/history is kept. */
+  /** Clear heard words now; summary cards are kept until their timer. */
   "clear-transcript": Record<string, never>
+  /** Clear summary cards (final + interim) now; heard words kept. */
+  "clear-summary": Record<string, never>
   "share-summary": Record<string, never>
   "copy-summary": Record<string, never>
+  "share-interim-summary": Record<string, never>
+  "copy-interim-summary": Record<string, never>
   "next-page": Record<string, never>
   "prev-page": Record<string, never>
 

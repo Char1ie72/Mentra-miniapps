@@ -60,7 +60,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Conversation Summary</h1>
-      <p className="muted small">v0.3.0 · watch bezel + button</p>
+      <p className="muted small">v0.3.1 · watch bezel + button</p>
       <p className="status">
         {STATUS_LABEL[state.status]}
         {(listening || paused) && state.startedAt
@@ -139,6 +139,38 @@ export function App(): JSX.Element {
         <section>
           <h2>Interim summary (conversation kept)</h2>
           <pre className="summary">{state.interimSummary}</pre>
+          <p className="muted small">
+            Memory-only — auto-deletes
+            {state.interimSummaryDeleteAt
+              ? ` at ${new Date(state.interimSummaryDeleteAt).toLocaleTimeString("en-GB")}`
+              : " soon"}
+            . Copy or share it before then if you want to keep it.
+          </p>
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => {
+                mentra.send("copy-interim-summary", {})
+                setCopied(true)
+                setTimeout(() => setCopied(false), 2500)
+              }}
+            >
+              {copied ? "Copied ✓" : "Copy"}
+            </button>
+            <button
+              type="button"
+              onClick={() => mentra.send("share-interim-summary", {})}
+            >
+              Share…
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => mentra.send("clear-summary", {})}
+            >
+              Clear summary now
+            </button>
+          </div>
         </section>
       )}
 
@@ -146,6 +178,13 @@ export function App(): JSX.Element {
         <section>
           <h2>Summary</h2>
           <pre className="summary">{state.summary}</pre>
+          <p className="muted small">
+            Memory-only — auto-deletes
+            {state.summaryDeleteAt
+              ? ` at ${new Date(state.summaryDeleteAt).toLocaleTimeString("en-GB")}`
+              : " soon"}
+            . Copy or share it before then if you want to keep it.
+          </p>
           <div className="row">
             <button
               type="button"
@@ -159,6 +198,13 @@ export function App(): JSX.Element {
             </button>
             <button type="button" onClick={() => mentra.send("share-summary", {})}>
               Share…
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => mentra.send("clear-summary", {})}
+            >
+              Clear summary now
             </button>
             {state.pageCount > 1 && (
               <>
@@ -211,7 +257,9 @@ export function App(): JSX.Element {
           {state.transcriptDeleteAt
             ? ` (at ${new Date(state.transcriptDeleteAt).toLocaleTimeString("en-GB")})`
             : ""}
-          . The summary itself is kept until you clear it.
+          . The summary card is memory-only too and auto-deletes on the
+          same setting, counted from when it was made (Don&apos;t keep
+          gives you 2 minutes to read, copy or share it first).
         </p>
         <div className="row">
           <button
@@ -250,21 +298,24 @@ export function App(): JSX.Element {
           />
         </label>
         <label>
-          Keep heard words after ending for
+          Keep heard words &amp; summary cards for
           <select
             value={retentionInput}
             onChange={(e) => setRetentionInput(Number(e.target.value))}
           >
             <option value={10}>10 minutes, then auto-delete (default)</option>
             <option value={2}>2 minutes, then auto-delete</option>
-            <option value={0}>Don&apos;t keep — delete after the summary</option>
+            <option value={0}>Don&apos;t keep — heard words deleted after the summary; summary after 2 minutes to read/share</option>
           </select>
         </label>
         <p className="muted small">
           The clock starts when you end the conversation (End &amp;
           summarise), never while you are still talking or paused, and
-          a watch long-press interim summary does not delete anything.
-          Only the summary is kept, until you clear it below.
+          a watch long-press interim summary does not delete the heard
+          words. Summary cards (final and interim) auto-delete on this
+          same setting, counted from when each was made, and are never
+          saved on the phone — copy or share one before its time if you
+          want to keep it, or clear it now above.
         </p>
         <div className="row">
           <button type="button" className="primary" onClick={saveSettings}>
@@ -281,7 +332,7 @@ export function App(): JSX.Element {
         </p>
       </section>
 
-      {(hasTranscript || state.summary) && (
+      {(hasTranscript || state.summary || state.interimSummary) && (
         <div className="row">
           <button type="button" className="danger" onClick={() => mentra.send("clear-all", {})}>
             Clear transcript &amp; summary

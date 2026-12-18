@@ -16,8 +16,9 @@ shows a transcript of what it is hearing; that stays in the phone app.
 While a card is on the lens, turning your **Galaxy Watch bezel** turns
 its pages too (auto-turning pauses for about 30 seconds after a bezel
 turn, then carries on).
-Cards are kept in the phone app so you can re-read or share them
-afterwards.
+Cards stay in the phone app only briefly — memory-only,
+auto-deleting after 10 minutes by default (see Privacy) — so you
+can re-read or share them before they go.
 
 It **never listens by default**. Listening starts only when you tap
 Start in the phone app or tap your **Galaxy Watch button** (v1.1.1:
@@ -30,7 +31,7 @@ them to the miniapp at all on the G1.
 
 ## Load it from scratch (Windows, relay route)
 
-This is v1.5.0 of "Context Lens". New in v1.5.0: recency — only the last ~90 seconds / ~120 words are used, cards are short (Title + New + max 2 bullets), Fast pace triggers on a 1.8s pause (8-word threshold, min 15s between requests), stale replies are discarded, and cards leave the lens within ~20 seconds, so responses keep up when the news moves on. New in v1.4.0: cards add new information instead of repeating what was heard ("New:" insight first). From v1.3.0: heard words auto-delete (default 10 minutes). It **replaces Context Lens in
+This is v1.6.0 of "Context Lens". New in v1.6.0: cards are memory-only and auto-delete on the heard-words retention setting (default 10 minutes; 2 minutes, or Don't keep = deleted as soon as a card leaves the lens), with **Clear cards now**; saved cards from older versions are purged on load. New in v1.5.0: recency — only the last ~90 seconds / ~120 words are used, cards are short (Title + New + max 2 bullets), Fast pace triggers on a 1.8s pause (8-word threshold, min 15s between requests), stale replies are discarded, and cards leave the lens within ~20 seconds, so responses keep up when the news moves on. New in v1.4.0: cards add new information instead of repeating what was heard ("New:" insight first). From v1.3.0: heard words auto-delete (default 10 minutes). It **replaces Context Lens in
 place** (same app/package as earlier versions), so your saved Gemini
 key and settings on the phone carry over — nothing to re-enter.
 New in v1.2.0: **Fast pace** — card on a 2.5s pause in speech (10-word threshold, min 20s between requests), headline + key point on lens page 1, detail and confidence after, stricter no-invented-details prompt. Also **Galaxy Watch button** — tap to start/pause/resume,
@@ -182,8 +183,9 @@ off to double the interval and keeps listening.
 - Nothing is sent while paused. Your API key is stored only on your
   phone, in the app's local storage; it is never bundled with the app
   and never sent back to the phone UI layer.
-- The last transcript and cards are kept on the phone so they survive
-  reopening the app; Clear in the phone app wipes them.
+- Neither transcript nor cards are saved on the phone: both are
+  memory-only and auto-delete (default 10 minutes). Clear heard
+  words / Clear cards now in the phone app wipe them instantly.
   Sharing a card happens only when you tap Share.
 
 ## Limitations
@@ -197,6 +199,6 @@ off to double the interval and keeps listening.
   domain reversed (e.g. `alice.github.io` → `io.github.alice.*`). The
   relay/dev install route is exempt from that rule.
 
-## Privacy (v1.3.0)
+## Privacy (v1.6.0)
 
-Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Any transcript saved by an older version is purged on first load. Only cards are kept.
+Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Cards are memory-only too, never saved, and auto-delete on the same setting (on Don't keep, a card is deleted as soon as it leaves the lens); **Clear cards now** wipes them instantly. Any transcript/cards saved by an older version are purged on first load.

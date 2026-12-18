@@ -5,7 +5,8 @@
  * local storage, and the Gemini summary request. The phone UI only sends
  * commands and renders the state pushed back over the channel bus.
  *
- * Privacy (v0.3.0): heard words live only in background memory during
+ * Privacy (v0.3.0 heard words; v0.3.1 summary cards): heard words
+ * and summary cards live only in background memory during
  * the session — never persisted, and never pruned mid-session, however
  * long the conversation, so the summary can cover all of it. When the
  * conversation ends (End & summarise) the transcript is sent to
@@ -14,9 +15,13 @@
  * then auto-deleted after the retention setting (default 10 minutes;
  * 2 minutes; 0 = don't keep, deleted right after the summary is made,
  * or on ending without one). An interim summary (watch long press)
- * never deletes it. The summary itself is kept until cleared, and any
- * transcript an old version saved is purged on load. Starting a new
- * session clears the old transcript.
+ * never deletes the heard words. Summary cards (final and interim)
+ * are memory-only too and auto-delete on the same retention setting,
+ * rolling from when each summary is made (10/2 minutes; Don't keep
+ * gives a ~2-minute viewing window to read/copy/share first). Any
+ * transcript or summary an old version saved is purged on load and
+ * never restored. Starting a new session clears the old transcript
+ * and summary cards.
  *
  * Galaxy Watch bezel paging (v0.2.0): the G1 Bezel phone companion posts
  * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
@@ -55,6 +60,8 @@ const BEZEL_DEBOUNCE_MS = 250
  *  ends (never mid-session). 0 = don't keep. */
 const DEFAULT_RETENTION_MIN = 10
 const ALLOWED_RETENTION_MIN = [10, 2, 0]
+/** Don't keep: a summary still gets this long to read/copy/share. */
+const DONT_KEEP_SUMMARY_VIEW_MIN = 2
 const STORAGE_KEYS = {
   apiKey: "geminiApiKey",
   model: "geminiModel",
@@ -62,9 +69,9 @@ const STORAGE_KEYS = {
   // Legacy key from versions that persisted the transcript. Only ever
   // overwritten with "" now, to purge anything an old version saved.
   legacyTranscript: "lastTranscript",
-  // Summary history only. There is deliberately no transcript storage
-  // key: heard words are never persisted.
-  summary: "lastSummary",
+  // Legacy key from versions that persisted the summary. Only ever
+  // overwritten with "" now: summary cards are memory-only.
+  legacySummary: "lastSummary",
 } as const
 
 const SUMMARY_PROMPT = `You are summarising a conversation transcript captured by smart glasses.
@@ -189,6 +196,14 @@ registerMiniapp(async (session) => {
   /** Bumped whenever the transcript is cleared/replaced, so a pending
    *  deletion timer can never delete a newer session's words. */
   let transcriptGeneration = 0
+  /** Summary-card auto-delete (same retention setting as heard words,
+   *  rolling from when each card was made; Don't keep = 2-min view). */
+  let summaryCreatedAt: number | null = null
+  let summaryDeleteTimer: ReturnType<typeof setTimeout> | null = null
+  let summaryDeleteAt: number | null = null
+  let interimSummaryCreatedAt: number | null = null
+  let interimSummaryDeleteTimer: ReturnType<typeof setTimeout> | null = null
+  let interimSummaryDeleteAt: number | null = null
   let startedAt: number | null = null
   let page = 0
   let summaryPages: string[] = []
@@ -225,6 +240,8 @@ registerMiniapp(async (session) => {
       model,
       transcriptRetentionMin,
       transcriptDeleteAt,
+      summaryDeleteAt,
+      interimSummaryDeleteAt,
       startedAt,
       page,
       pageCount: Math.max(summaryPages.length, 1),
@@ -338,17 +355,114 @@ registerMiniapp(async (session) => {
 
   // ---- persistence ------------------------------------------------------
 
-  /** Persist the summary only. Heard words are memory-only; the legacy
-   *  transcript key is overwritten empty on every write. */
-  async function persistSummary(): Promise<void> {
+  /** Heard words and summary cards are memory-only. The legacy keys
+   *  an old version used for them are overwritten empty on every
+   *  write, so nothing saved by an old version survives. */
+  async function purgeLegacySaved(): Promise<void> {
     try {
       await session.storage.setMultiple({
         [STORAGE_KEYS.legacyTranscript]: "",
-        [STORAGE_KEYS.summary]: summary,
+        [STORAGE_KEYS.legacySummary]: "",
       })
     } catch {
       // Storage is best-effort; the in-memory state still works.
     }
+  }
+
+  function effectiveSummaryRetentionMin(): number {
+    return transcriptRetentionMin === 0
+      ? DONT_KEEP_SUMMARY_VIEW_MIN
+      : transcriptRetentionMin
+  }
+
+  function cancelSummaryDeletion(): void {
+    if (summaryDeleteTimer !== null) clearTimeout(summaryDeleteTimer)
+    summaryDeleteTimer = null
+    summaryDeleteAt = null
+  }
+
+  function cancelInterimSummaryDeletion(): void {
+    if (interimSummaryDeleteTimer !== null) {
+      clearTimeout(interimSummaryDeleteTimer)
+    }
+    interimSummaryDeleteTimer = null
+    interimSummaryDeleteAt = null
+  }
+
+  /** Delete the final summary card now (heard words untouched). */
+  function clearSummaryCard(): void {
+    cancelSummaryDeletion()
+    summaryCreatedAt = null
+    summary = ""
+    summaryPages = []
+    if (status === "done") {
+      status = "idle"
+      page = 0
+    }
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Delete the interim summary card now (session untouched). */
+  function clearInterimSummaryCard(): void {
+    cancelInterimSummaryDeletion()
+    interimSummaryCreatedAt = null
+    interimSummary = ""
+    interimPages = []
+    hideInterim()
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Arm the final summary's rolling auto-delete from its creation. */
+  function scheduleSummaryDeletion(): void {
+    cancelSummaryDeletion()
+    if (!summary || summaryCreatedAt === null) return
+    const deleteAt =
+      summaryCreatedAt + effectiveSummaryRetentionMin() * 60_000
+    const remaining = deleteAt - Date.now()
+    if (remaining <= 0) {
+      clearSummaryCard()
+      return
+    }
+    summaryDeleteAt = deleteAt
+    const createdAt = summaryCreatedAt
+    summaryDeleteTimer = setTimeout(() => {
+      summaryDeleteTimer = null
+      summaryDeleteAt = null
+      // Never delete a newer summary card.
+      if (createdAt !== summaryCreatedAt) return
+      clearSummaryCard()
+    }, remaining)
+  }
+
+  /** Arm the interim summary's rolling auto-delete from its creation. */
+  function scheduleInterimSummaryDeletion(): void {
+    cancelInterimSummaryDeletion()
+    if (!interimSummary || interimSummaryCreatedAt === null) return
+    const deleteAt =
+      interimSummaryCreatedAt + effectiveSummaryRetentionMin() * 60_000
+    const remaining = deleteAt - Date.now()
+    if (remaining <= 0) {
+      clearInterimSummaryCard()
+      return
+    }
+    interimSummaryDeleteAt = deleteAt
+    const createdAt = interimSummaryCreatedAt
+    interimSummaryDeleteTimer = setTimeout(() => {
+      interimSummaryDeleteTimer = null
+      interimSummaryDeleteAt = null
+      if (createdAt !== interimSummaryCreatedAt) return
+      clearInterimSummaryCard()
+    }, remaining)
+  }
+
+  /** Retention setting changed: re-apply it to existing summary cards
+   *  (measured from when each was made, so shortening can delete
+   *  straight away — the user just chose the shorter setting). */
+  function applyRetentionToSummaryCards(): void {
+    scheduleSummaryDeletion()
+    scheduleInterimSummaryDeletion()
   }
 
   function cancelTranscriptDeletion(): void {
@@ -427,20 +541,14 @@ registerMiniapp(async (session) => {
       if (ALLOWED_RETENTION_MIN.includes(storedRetention)) {
         transcriptRetentionMin = storedRetention
       }
-      // No transcript is restored — heard words are memory-only now.
-      summary = stored[STORAGE_KEYS.summary] ?? ""
-      if (summary) {
-        summaryPages = paginate(summary, 38, 6)
-        status = "done"
-      }
+      // No transcript or summary is restored — heard words and
+      // summary cards are memory-only now. Settings/key still load.
     } catch {
       // First run / unreadable storage: start clean.
     }
     lines = []
-    // Purge any transcript an old version saved; never restore it.
-    void session.storage
-      .set(STORAGE_KEYS.legacyTranscript, "")
-      .catch(() => undefined)
+    // Purge any transcript/summary an old version saved.
+    void purgeLegacySaved()
     pushState()
     renderStatusLens()
   }
@@ -479,8 +587,12 @@ registerMiniapp(async (session) => {
     transcriptEndedAt = null
     lines = []
     interim = ""
+    cancelSummaryDeletion()
+    summaryCreatedAt = null
     summary = ""
     summaryPages = []
+    cancelInterimSummaryDeletion()
+    interimSummaryCreatedAt = null
     interimSummary = ""
     interimPages = []
     hideInterim()
@@ -488,7 +600,7 @@ registerMiniapp(async (session) => {
     error = ""
     startedAt = Date.now()
     status = "listening"
-    void persistSummary()
+    void purgeLegacySaved()
     subscribeTranscription()
     pushState()
     renderStatusLens()
@@ -630,6 +742,8 @@ registerMiniapp(async (session) => {
 
       if (interimOnly) {
         interimSummary = text.trim()
+        interimSummaryCreatedAt = Date.now()
+        scheduleInterimSummaryDeletion()
         interimPages = paginate(interimSummary, 38, 6)
         page = 0
         showingInterim = true
@@ -644,12 +758,15 @@ registerMiniapp(async (session) => {
         }, 90_000)
       } else {
         summary = text.trim()
+        summaryCreatedAt = Date.now()
+        scheduleSummaryDeletion()
         summaryPages = paginate(summary, 38, 6)
         page = 0
         status = "done"
-        await persistSummary()
-        // Summary made: start the auto-delete clock (retention 0
-        // deletes the heard words right now; the summary is kept).
+        await purgeLegacySaved()
+        // Summary made: start the heard-words auto-delete clock
+        // (retention 0 deletes them right now; the summary card gets
+        // its 2-minute viewing window, armed just above).
         scheduleTranscriptDeletion()
       }
     } catch (err) {
@@ -928,11 +1045,13 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.model]: model,
         [STORAGE_KEYS.transcriptRetentionMin]: String(transcriptRetentionMin),
         [STORAGE_KEYS.legacyTranscript]: "",
+        [STORAGE_KEYS.legacySummary]: "",
       })
       .catch(() => undefined)
     // Applies only to an already-ended transcript; a live session's
     // heard words are never pruned by saving settings.
     applyRetentionToEndedTranscript()
+    applyRetentionToSummaryCards()
     if (status === "error" && apiKey) {
       status = summary ? "done" : "idle"
       error = ""
@@ -945,6 +1064,11 @@ registerMiniapp(async (session) => {
 
   ui.on("clear-transcript", () => clearTranscript())
 
+  ui.on("clear-summary", () => {
+    clearSummaryCard()
+    clearInterimSummaryCard()
+  })
+
   ui.on("clear-all", () => {
     stopTranscription()
     cancelTranscriptDeletion()
@@ -952,8 +1076,12 @@ registerMiniapp(async (session) => {
     transcriptEndedAt = null
     lines = []
     interim = ""
+    cancelSummaryDeletion()
+    summaryCreatedAt = null
     summary = ""
     summaryPages = []
+    cancelInterimSummaryDeletion()
+    interimSummaryCreatedAt = null
     interimSummary = ""
     interimPages = []
     hideInterim()
@@ -961,7 +1089,7 @@ registerMiniapp(async (session) => {
     error = ""
     startedAt = null
     status = "idle"
-    void persistSummary()
+    void purgeLegacySaved()
     pushState()
     renderStatusLens()
   })
@@ -976,6 +1104,20 @@ registerMiniapp(async (session) => {
   ui.on("copy-summary", () => {
     if (!summary) return
     void session.system.copyToClipboard(summary).catch(() => undefined)
+  })
+
+  ui.on("share-interim-summary", () => {
+    if (!interimSummary) return
+    void session.system
+      .share({title: "Interim conversation summary", text: interimSummary})
+      .catch(() => undefined)
+  })
+
+  ui.on("copy-interim-summary", () => {
+    if (!interimSummary) return
+    void session.system
+      .copyToClipboard(interimSummary)
+      .catch(() => undefined)
   })
 
   await hydrate()

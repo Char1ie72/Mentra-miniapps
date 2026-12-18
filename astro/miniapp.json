@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets on your glasses, with a target guide and phone-compass experiment. Turn your Galaxy Watch bezel to page through the lens pages. Watch button tap refreshes tonight's data; long press jumps to the best target card.",
+  "description": "Tonight's darkness, Moon, cloud-cover forecast and ranked DWARF 3 targets on your glasses, with a target guide and phone-compass experiment. Turn your Galaxy Watch bezel to page through the lens pages. Watch button tap refreshes tonight's data; long press jumps to the best target card. No history is saved; the cached forecast auto-deletes after 10 minutes and is refetched.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -35,5 +35,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.1.1"
+  "version": "1.1.2"
 }

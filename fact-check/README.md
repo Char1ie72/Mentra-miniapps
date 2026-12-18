@@ -32,7 +32,8 @@ the other view stated fairly.
    the card auto-hides. Turn your Galaxy Watch bezel to page manually
    (needs the G1 Bezel apps; allow notifications when asked).
 5. No checkable claim (chat, music, adverts) = no card. The phone UI
-   keeps the check history, transcript and a request counter.
+   shows recent checks (memory-only, auto-deleting — see Privacy),
+   the recent transcript and a request counter.
 
 ## Honest limits
 
@@ -67,9 +68,9 @@ https://char1ie72.github.io/Mentra-miniapps/fact-check/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.fact_check` · v1.2.0.
+Package: `io.github.char1ie72.fact_check` · v1.4.0.
 No API key is bundled with this app.
 
-## Privacy (v1.3.0)
+## Privacy (v1.4.0)
 
-Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Any transcript saved by an older version is purged on first load. Only fact-check cards are kept.
+Heard words are never saved. The phone shows only the last ~2 minutes; words auto-delete after the Settings retention time (default 10 minutes; 2 minutes or don't-keep/clear-after-each-card options), clear on Stop, and can be cleared instantly with **Clear heard words now**. Fact-check cards are memory-only too, never saved, and auto-delete on the same setting (on Don't keep, a card is deleted as soon as it leaves the lens); **Clear cards now** wipes them instantly. Any transcript/cards saved by an older version are purged on first load.

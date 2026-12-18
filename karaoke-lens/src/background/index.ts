@@ -8,6 +8,13 @@
  * restarts. Phone UI has play/pause/restart, a sync-offset adjuster,
  * recent songs, and a paste-your-own-lyrics fallback.
  *
+ * Privacy (v1.0.2): recent songs and search results are memory-only
+ * and auto-delete on a rolling 10 minutes (each recent 10 minutes
+ * after it was loaded; results 10 minutes after the search). Any
+ * recents an old version saved are purged on load, never restored.
+ * The current song's lyrics are not history and stay loaded; the
+ * pace setting persists and the sync offset is kept as before.
+ *
  * Lyrics are fetched at runtime from LRCLIB (lrclib.net — free,
  * keyless, community lyrics database) for personal use; no lyrics
  * are bundled in this app or its source. If only plain (unsynced)
@@ -38,7 +45,7 @@ import type {
 } from "../shared/channels"
 
 const LRCLIB = "https://lrclib.net/api"
-const USER_AGENT = "KaraokeLens/1.0.1 (Mentra G1 miniapp; personal use)"
+const USER_AGENT = "KaraokeLens/1.0.2 (Mentra G1 miniapp; personal use)"
 const LENS_WIDTH = 46
 const TICK_MS = 250
 /** Bezel nudge holds auto-advance this long (position frozen). */
@@ -51,10 +58,14 @@ const MAX_OFFSET_SEC = 15
 const FETCH_TIMEOUT_MS = 15_000
 const MAX_RESULTS = 12
 const MAX_RECENTS = 10
+/** Recents/search results auto-delete this long after being added. */
+const RECENT_TTL_MS = 10 * 60_000
 const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
 const STORAGE_KEYS = {
-  recents: "recentSongs",
+  // Legacy key from versions that persisted recents. Only ever
+  // overwritten with "" now: recents are memory-only.
+  legacyRecents: "recentSongs",
   paceSec: "paceSec",
 } as const
 
@@ -154,6 +165,8 @@ registerMiniapp(async (session) => {
   let holdUntil = 0
   let tickTimer: ReturnType<typeof setInterval> | null = null
   let recents: RecentSong[] = []
+  let resultsAt: number | null = null
+  let recentsTimer: ReturnType<typeof setTimeout> | null = null
   let error = ""
   let notice = ""
   let lastInput: string | null = null
@@ -175,6 +188,36 @@ registerMiniapp(async (session) => {
     if (now < holdUntil) return basePos
     const since = Math.max(baseWallTime, holdUntil)
     return basePos + (now - since) / 1000
+  }
+
+  /** Rolling auto-delete: drop recents older than 10 minutes and
+   *  search results older than 10 minutes, then arm a timer for the
+   *  next expiry. Current song/lyrics are never touched. */
+  function pruneRecents(): void {
+    const now = Date.now()
+    const before = recents.length
+    recents = recents.filter((r) => now - r.addedAt < RECENT_TTL_MS)
+    let changed = recents.length !== before
+    if (resultsAt !== null && now - resultsAt >= RECENT_TTL_MS) {
+      results = []
+      resultsAt = null
+      changed = true
+    }
+    if (recentsTimer !== null) clearTimeout(recentsTimer)
+    recentsTimer = null
+    const expiries = [
+      ...recents.map((r) => r.addedAt + RECENT_TTL_MS),
+      ...(resultsAt !== null ? [resultsAt + RECENT_TTL_MS] : []),
+    ]
+    if (expiries.length > 0) {
+      const next = Math.min(...expiries)
+      recentsTimer = setTimeout(() => {
+        recentsTimer = null
+        pruneRecents()
+        pushState()
+      }, Math.max(0, next - now))
+    }
+    if (changed) pushState()
   }
 
   function snapshot(): AppState {
@@ -452,6 +495,8 @@ registerMiniapp(async (session) => {
         // Synced lyrics first — that's the karaoke experience.
         .sort((a, b) => Number(b.synced) - Number(a.synced))
         .slice(0, MAX_RESULTS)
+      resultsAt = results.length > 0 ? Date.now() : null
+      pruneRecents()
       if (results.length === 0) {
         notice = "No lyrics found for that search. Try song + artist, or paste lyrics below."
       }
@@ -513,10 +558,13 @@ registerMiniapp(async (session) => {
     stopTicking()
     if (typeof track.id === "number") {
       recents = [
-        {id: track.id, title: song.title, artist: song.artist, album: song.album},
+        {
+          id: track.id, title: song.title, artist: song.artist,
+          album: song.album, addedAt: Date.now(),
+        },
         ...recents.filter((r) => r.id !== track.id),
       ].slice(0, MAX_RECENTS)
-      void persistRecents()
+      pruneRecents()
     }
     pushState()
     renderLensNow()
@@ -574,9 +622,10 @@ registerMiniapp(async (session) => {
 
   // ---- persistence --------------------------------------------------------
 
-  async function persistRecents(): Promise<void> {
+  /** Recents are memory-only; purge anything an old version saved. */
+  async function purgeLegacyRecents(): Promise<void> {
     try {
-      await session.storage.setMultiple({[STORAGE_KEYS.recents]: JSON.stringify(recents)})
+      await session.storage.setMultiple({[STORAGE_KEYS.legacyRecents]: ""})
     } catch {
       // best-effort
     }
@@ -587,22 +636,11 @@ registerMiniapp(async (session) => {
       const stored = await session.storage.getAll()
       const storedPace = Number(stored[STORAGE_KEYS.paceSec])
       if (storedPace >= MIN_PACE_SEC && storedPace <= MAX_PACE_SEC) paceSec = storedPace
-      const raw = stored[STORAGE_KEYS.recents]
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          recents = parsed.filter(
-            (r): r is RecentSong =>
-              typeof r === "object" &&
-              r !== null &&
-              typeof (r as RecentSong).id === "number" &&
-              typeof (r as RecentSong).title === "string",
-          )
-        }
-      }
+      // Recents are NOT restored — memory-only now (see header).
     } catch {
       // start clean
     }
+    void purgeLegacyRecents()
     pushState()
     renderLensNow()
   }
@@ -687,8 +725,14 @@ registerMiniapp(async (session) => {
 
   // ---- phone UI commands ----------------------------------------------------
 
-  ui.onOpen(() => pushState())
-  ui.on("request-state", () => pushState())
+  ui.onOpen(() => {
+    pruneRecents()
+    pushState()
+  })
+  ui.on("request-state", () => {
+    pruneRecents()
+    pushState()
+  })
   ui.on("search", ({song: songQuery, artist}) => {
     const s = songQuery.trim()
     const a = artist.trim()
@@ -713,7 +757,10 @@ registerMiniapp(async (session) => {
     if (newPace < MIN_PACE_SEC || newPace > MAX_PACE_SEC) return
     paceSec = newPace
     void session.storage
-      .setMultiple({[STORAGE_KEYS.paceSec]: String(paceSec)})
+      .setMultiple({
+        [STORAGE_KEYS.paceSec]: String(paceSec),
+        [STORAGE_KEYS.legacyRecents]: "",
+      })
       .catch(() => undefined)
     if (song && !song.synced && lines.length > 0) {
       const keepLine = Math.max(currentLine, 0)
@@ -727,7 +774,8 @@ registerMiniapp(async (session) => {
   })
   ui.on("clear-recents", () => {
     recents = []
-    void persistRecents()
+    pruneRecents()
+    void purgeLegacyRecents()
     pushState()
   })
 

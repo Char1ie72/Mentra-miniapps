@@ -19,7 +19,12 @@
  * Data: destination search is Nominatim and routing is the public OSRM
  * demo server — both keyless OpenStreetMap services. GPS coordinates are
  * sent only to those two services, only for search bias / routing /
- * re-routing. Recents and favourites are stored on the phone only.
+ * re-routing. Favourites are stored on the phone only (intentionally
+ * saved, kept until removed). Recents, search results and the current
+ * destination are memory-only (v1.0.3): recents/search results
+ * auto-delete on a rolling 10 minutes, and any recents/destination an
+ * old version saved are purged on load, never restored. The live
+ * destination/route while navigating never expires.
  * Location is subscribed only while navigating (plus a one-shot fix for
  * search bias and route start). Speed is computed from successive GPS
  * fixes (the SDK reports no speed) and smoothed; there is no speed-limit
@@ -49,6 +54,8 @@ const WATCH_DEBOUNCE_MS = 250
 const PREVIEW_RETURN_MS = 10000
 const LENS_WRAP = 46
 const MAX_RECENTS = 12
+/** Recents/search results auto-delete this long after being added. */
+const RECENT_TTL_MS = 10 * 60_000
 const MAX_FAVOURITES = 24
 /** Advance to the next turn once this close to its manoeuvre point. */
 const ADVANCE_WITHIN_M = 25
@@ -65,9 +72,11 @@ const GPS_LOST_MS = 30000
 const FETCH_TIMEOUT_MS = 15000
 
 const STORAGE_KEYS = {
-  recents: "recents",
+  // Legacy keys from versions that persisted recents/destination.
+  // Only ever overwritten with "" now: both are memory-only.
+  legacyRecents: "recents",
   favourites: "favourites",
-  destination: "destination",
+  legacyDestination: "destination",
 } as const
 
 type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
@@ -120,7 +129,7 @@ async function fetchJson(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<unk
     fetch(url, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "SatNav-MentraMiniapp/1.0.2 (personal use; OpenStreetMap data)",
+        "User-Agent": "SatNav-MentraMiniapp/1.0.3 (personal use; OpenStreetMap data)",
       },
     }),
     timeout,
@@ -135,8 +144,10 @@ registerMiniapp(async (session) => {
   let status: NavStatus = "idle"
   let destination: Place | null = null
   let searchResults: Place[] = []
+  let searchResultsAt: number | null = null
   let searchQuery = ""
   let recents: Place[] = []
+  let recentsTimer: ReturnType<typeof setTimeout> | null = null
   let favourites: Place[] = []
   let route: NavRoute | null = null
   let routeFetchedAt = 0
@@ -188,6 +199,45 @@ registerMiniapp(async (session) => {
   const seenNotificationIds = new Set<string>()
   let lastWatchCommandAt = 0
   let lastLensText = ""
+
+  /** Rolling auto-delete: drop recents older than 10 minutes and
+   *  search results older than 10 minutes, then arm a timer for the
+   *  next expiry. Favourites, the destination and a live route are
+   *  never touched. */
+  function pruneRecents(): void {
+    const now = Date.now()
+    const before = recents.length
+    recents = recents.filter(
+      (p) => p.addedAt !== undefined && now - p.addedAt < RECENT_TTL_MS,
+    )
+    let changed = recents.length !== before
+    if (
+      searchResultsAt !== null &&
+      now - searchResultsAt >= RECENT_TTL_MS &&
+      status !== "searching"
+    ) {
+      searchResults = []
+      searchResultsAt = null
+      changed = true
+    }
+    if (recentsTimer !== null) clearTimeout(recentsTimer)
+    recentsTimer = null
+    const expiries = [
+      ...recents.map((p) => (p.addedAt ?? now) + RECENT_TTL_MS),
+      ...(searchResultsAt !== null
+        ? [searchResultsAt + RECENT_TTL_MS]
+        : []),
+    ]
+    if (expiries.length > 0) {
+      const next = Math.min(...expiries)
+      recentsTimer = setTimeout(() => {
+        recentsTimer = null
+        pruneRecents()
+        refresh()
+      }, Math.max(0, next - now))
+    }
+    if (changed) refresh()
+  }
 
   function snapshot(): AppState {
     return {
@@ -359,12 +409,14 @@ registerMiniapp(async (session) => {
 
   // ---- persistence ---------------------------------------------------------
 
+  /** Only favourites persist. Recents/destination are memory-only;
+   *  their legacy keys are overwritten empty on every write. */
   async function persist(): Promise<void> {
     try {
       await session.storage.setMultiple({
-        [STORAGE_KEYS.recents]: JSON.stringify(recents),
+        [STORAGE_KEYS.legacyRecents]: "",
         [STORAGE_KEYS.favourites]: JSON.stringify(favourites),
-        [STORAGE_KEYS.destination]: destination ? JSON.stringify(destination) : "",
+        [STORAGE_KEYS.legacyDestination]: "",
       })
     } catch {
       // best-effort
@@ -379,16 +431,13 @@ registerMiniapp(async (session) => {
         const parsed: unknown = JSON.parse(raw)
         return Array.isArray(parsed) ? parsed.filter(isPlace).map(normalisePlace) : []
       }
-      recents = parseList(stored[STORAGE_KEYS.recents]).slice(0, MAX_RECENTS)
+      // Recents and the last destination are NOT restored —
+      // memory-only now (see header). Favourites are kept.
       favourites = parseList(stored[STORAGE_KEYS.favourites]).slice(0, MAX_FAVOURITES)
-      const rawDest = stored[STORAGE_KEYS.destination]
-      if (rawDest) {
-        const parsed: unknown = JSON.parse(rawDest)
-        if (isPlace(parsed)) destination = normalisePlace(parsed)
-      }
     } catch {
       // first run: start clean
     }
+    void persist() // purge legacy recents/destination keys
     refresh()
   }
 
@@ -474,6 +523,8 @@ registerMiniapp(async (session) => {
       if (token !== searchToken) return // cancelled or superseded
       if (results.length === 0 && lastError) throw lastError
       searchResults = results
+      searchResultsAt = results.length > 0 ? Date.now() : null
+      pruneRecents()
       status = route && destination ? "ready" : "idle"
       if (searchResults.length === 0) {
         notice = `No places found for \u201c${q}\u201d. Try a town or postcode too.`
@@ -654,10 +705,10 @@ registerMiniapp(async (session) => {
     route = null
     remainingM = remainingS = etaAt = distanceToNextM = null
     recents = [
-      destination,
+      {...destination, addedAt: Date.now()},
       ...recents.filter((p) => p.id !== destination!.id),
     ].slice(0, MAX_RECENTS)
-    void persist()
+    pruneRecents()
     void planRoute()
   }
 
@@ -1036,10 +1087,12 @@ registerMiniapp(async (session) => {
   // ---- phone UI commands ----------------------------------------------------------
 
   ui.onOpen(() => {
+    pruneRecents()
     pushState()
     refreshGps()
   })
   ui.on("request-state", () => {
+    pruneRecents()
     pushState()
     refreshGps()
   })
@@ -1050,7 +1103,8 @@ registerMiniapp(async (session) => {
   ui.on("clear-destination", () => clearDestination())
   ui.on("clear-recents", () => {
     recents = []
-    void persist()
+    pruneRecents()
+    void persist() // also purges legacy saved recents
     refresh()
   })
   ui.on("start-navigation", () => void startNavigation())

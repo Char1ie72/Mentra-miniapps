@@ -18,7 +18,10 @@ lens, the next line below, advancing in time with the song.
    phone UI.
 5. If lyrics run early or late, use the ±0.5s timing offset.
 
-Recent songs are kept on the phone for one-tap reloading.
+Recent songs are kept in memory only for one-tap reloading and each
+auto-deletes 10 minutes after it was loaded (v1.0.2; search results
+likewise; recents saved by older versions are purged on load). The
+current song's lyrics stay loaded, and the pace setting persists.
 
 ## Lyrics source
 

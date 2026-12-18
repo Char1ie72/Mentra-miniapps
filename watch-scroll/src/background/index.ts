@@ -26,6 +26,12 @@
  * Privacy: this miniapp can see phone notification titles/content
  * (that is how the scroll commands arrive). It only ever displays the
  * last few in its own phone UI diagnostic and sends nothing anywhere.
+ * Pasted text and that diagnostic log live only in memory and
+ * auto-delete after the retention setting (default 10 minutes;
+ * 2 minutes or "don't keep" in the phone UI). Neither is ever
+ * persisted; any pasted text/page an old version saved is purged
+ * on load and never restored. Only the retention setting itself
+ * is stored.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -37,7 +43,24 @@ const LENS_WIDTH = 46
 const LENS_LINES_PER_PAGE = 5
 const DEBOUNCE_MS = 250
 const MAX_LOG_ENTRIES = 12
-const STORAGE_KEYS = {customText: "customText", page: "page"} as const
+/** Pasted text (and the notification diagnostic log) is memory-only
+ *  and auto-deleted after this many minutes (rolling, from when the
+ *  text was set / the notification arrived). 0 = don't keep: deleted
+ *  after a brief grace window so it can still be read briefly. */
+const DEFAULT_HISTORY_RETENTION_MIN = 10
+const ALLOWED_HISTORY_RETENTION_MIN = [10, 2, 0]
+const DONT_KEEP_GRACE_MS = 90_000
+/** How often expired text/log entries are pruned, even while idle. */
+const PRUNE_TICK_MS = 5000
+const STORAGE_KEYS = {
+  historyRetentionMin: "historyRetentionMin",
+  // Legacy keys from versions that persisted pasted text and page.
+  // Only ever overwritten with "" / "0" now, to purge anything an old
+  // version saved; they are never read back. There is deliberately
+  // no text storage key: pasted text is memory-only.
+  legacyCustomText: "customText",
+  legacyPage: "page",
+} as const
 
 const SAMPLE_TEXT = `Watch Scroll Test
 This is page one of the sample text. If you can read this on your G1 lens, the display half of the chain works. Now press the Next button on your watch. The page should change without you touching the glasses or the phone.
@@ -113,7 +136,11 @@ function matchCommand(title: string, content: string): Command | null {
 registerMiniapp(async (session) => {
   const ui = session.ui as unknown as UIModule<Channels>
 
+  /** Memory-only pasted text; never persisted (see header). */
   let customText = ""
+  let customTextSetAt: number | null = null
+  let historyRetentionMin = DEFAULT_HISTORY_RETENTION_MIN
+  let notice = ""
   let pages = paginate(SAMPLE_TEXT)
   let page = 0
   let notificationCount = 0
@@ -124,7 +151,7 @@ registerMiniapp(async (session) => {
   let lastWatchCommand: Command | null = null
   let lastWatchAt: number | null = null
   let watchNote = ""
-  const seenNotificationIds = new Set<string>()
+  const seenNotificationIds = new Map<string, number>()
   let lastCommandAt = 0
 
   function snapshot(): AppState {
@@ -133,6 +160,10 @@ registerMiniapp(async (session) => {
       pageCount: pages.length,
       usingCustomText: customText.trim().length > 0,
       customText,
+      customTextExpiresAt:
+        customTextSetAt === null ? null : customTextSetAt + retentionMs(),
+      historyRetentionMin,
+      notice,
       hasNotificationPermission: session.phone.notifications.hasPermission,
       notificationCount,
       commandCount,
@@ -147,6 +178,67 @@ registerMiniapp(async (session) => {
 
   function pushState(): void {
     ui.send("state", snapshot())
+  }
+
+  // ---- privacy: memory-only text/log, rolling auto-delete -------------
+
+  function retentionMs(): number {
+    return historyRetentionMin === 0
+      ? DONT_KEEP_GRACE_MS
+      : historyRetentionMin * 60_000
+  }
+
+  /** Overwrite any pasted text/page an old version saved. Pasted text
+   *  itself is memory-only and is never written to storage. */
+  function purgeLegacyText(): void {
+    void session.storage
+      .setMultiple({
+        [STORAGE_KEYS.legacyCustomText]: "",
+        [STORAGE_KEYS.legacyPage]: "0",
+      })
+      .catch(() => undefined)
+  }
+
+  /**
+   * Rolling auto-delete. Pasted text older than the retention setting
+   * (from when it was set) is dropped and the lens returns to the
+   * sample text, even mid-read; diagnostic log entries and seen
+   * notification ids older than the same window go too. Retention 0
+   * ("don't keep") uses the brief grace window instead. Returns true
+   * if anything changed (caller re-renders / pushes state).
+   */
+  function pruneExpired(now = Date.now()): boolean {
+    let changed = false
+    const cutoff = now - retentionMs()
+    if (
+      customTextSetAt !== null &&
+      customText.trim().length > 0 &&
+      customTextSetAt <= cutoff
+    ) {
+      customText = ""
+      customTextSetAt = null
+      pages = paginate(SAMPLE_TEXT)
+      page = 0
+      notice = "Your pasted text auto-deleted. Paste it again to keep reading."
+      purgeLegacyText()
+      changed = true
+    }
+    const keptLog = recentNotifications.filter((n) => n.at > cutoff)
+    if (keptLog.length !== recentNotifications.length) {
+      recentNotifications = keptLog
+      changed = true
+    }
+    for (const [id, at] of seenNotificationIds) {
+      if (at <= cutoff) seenNotificationIds.delete(id)
+    }
+    return changed
+  }
+
+  function pruneAndPush(): void {
+    if (pruneExpired()) {
+      renderLens()
+      pushState()
+    }
   }
 
   function canvas(): {w: number; h: number} {
@@ -177,10 +269,11 @@ registerMiniapp(async (session) => {
   }
 
   function setPage(next: number): void {
+    // Expired pasted text must not be paged back onto the lens.
+    pruneExpired()
     page = Math.min(Math.max(next, 0), pages.length - 1)
     renderLens()
     pushState()
-    void session.storage.set(STORAGE_KEYS.page, String(page)).catch(() => undefined)
   }
 
   function applyCommand(command: Command): void {
@@ -191,17 +284,20 @@ registerMiniapp(async (session) => {
 
   function setText(text: string): void {
     customText = text
+    customTextSetAt = customText.trim().length > 0 ? Date.now() : null
+    notice = ""
     pages = paginate(customText.trim().length > 0 ? customText : SAMPLE_TEXT)
     page = 0
     renderLens()
     pushState()
-    void session.storage.set(STORAGE_KEYS.customText, customText).catch(() => undefined)
-    void session.storage.set(STORAGE_KEYS.page, "0").catch(() => undefined)
+    // Memory-only: never persisted. Purge anything an old version saved.
+    purgeLegacyText()
   }
 
   // ---- notification command bridge -------------------------------------
 
   session.phone.notifications.on((data) => {
+    const pruned = pruneExpired()
     notificationCount += 1
     const command = matchCommand(data.title ?? "", data.content ?? "")
     let action = "ignored"
@@ -210,7 +306,7 @@ registerMiniapp(async (session) => {
       if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
         action = "duplicate"
       } else {
-        if (data.notificationId) seenNotificationIds.add(data.notificationId)
+        if (data.notificationId) seenNotificationIds.set(data.notificationId, Date.now())
         const now = Date.now()
         if (now - lastCommandAt < DEBOUNCE_MS) {
           action = "debounced"
@@ -240,6 +336,7 @@ registerMiniapp(async (session) => {
       },
       ...recentNotifications,
     ].slice(0, MAX_LOG_ENTRIES)
+    if (pruned) renderLens()
     pushState()
   })
 
@@ -260,8 +357,14 @@ registerMiniapp(async (session) => {
 
   // ---- UI commands -------------------------------------------------------
 
-  ui.onOpen(() => pushState())
-  ui.on("request-state", () => pushState())
+  ui.onOpen(() => {
+    pruneExpired()
+    pushState()
+  })
+  ui.on("request-state", () => {
+    pruneExpired()
+    pushState()
+  })
   ui.on("next-page", () => setPage(page + 1))
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("top-page", () => setPage(0))
@@ -271,23 +374,53 @@ registerMiniapp(async (session) => {
     recentNotifications = []
     pushState()
   })
+  ui.on("save-settings", ({historyRetentionMin: newRetention}) => {
+    if (ALLOWED_HISTORY_RETENTION_MIN.includes(newRetention)) {
+      historyRetentionMin = newRetention
+    }
+    // A shorter retention (or Don't keep) deletes anything now too
+    // old straight away, including text still on the lens.
+    const pruned = pruneExpired()
+    void session.storage
+      .setMultiple({
+        [STORAGE_KEYS.historyRetentionMin]: String(historyRetentionMin),
+        [STORAGE_KEYS.legacyCustomText]: "",
+        [STORAGE_KEYS.legacyPage]: "0",
+      })
+      .catch(() => undefined)
+    if (pruned) renderLens()
+    pushState()
+  })
 
-  // ---- restore -----------------------------------------------------------
+  // Rolling auto-delete tick: runs even while idle, so expired text
+  // and log entries are dropped without waiting for the next command.
+  // (Both are memory-only, so closing the miniapp discards them
+  // regardless.)
+  setInterval(pruneAndPush, PRUNE_TICK_MS)
+
+  // ---- load settings (text/log are never restored) -----------------------
 
   try {
     const stored = await session.storage.getAll()
-    const savedText = stored[STORAGE_KEYS.customText]
-    if (typeof savedText === "string" && savedText.trim().length > 0) {
-      customText = savedText
-      pages = paginate(customText)
+    const storedRetention = stored[STORAGE_KEYS.historyRetentionMin]
+    if (
+      storedRetention !== undefined &&
+      storedRetention !== "" &&
+      ALLOWED_HISTORY_RETENTION_MIN.includes(Number(storedRetention))
+    ) {
+      historyRetentionMin = Number(storedRetention)
     }
-    const savedPage = Number(stored[STORAGE_KEYS.page])
-    if (Number.isFinite(savedPage)) {
-      page = Math.min(Math.max(Math.trunc(savedPage), 0), pages.length - 1)
-    }
+    // Pasted text is never restored — none is stored any more. Any
+    // text/page an old version saved is purged below, unread.
   } catch {
-    // First run / unreadable storage: start with the sample text.
+    // First run / unreadable storage: defaults, sample text.
   }
+  customText = ""
+  customTextSetAt = null
+  recentNotifications = []
+  pages = paginate(SAMPLE_TEXT)
+  page = 0
+  purgeLegacyText()
 
   renderLens()
   pushState()

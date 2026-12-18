@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens (only when you start it) to news or conversation and shows a precise, balanced fact-check card on the lens: exact claim, verdict with confidence, why, other view, and sources when live web check is on. Low-confidence claims come back Unverified. Turn your Galaxy Watch bezel to page; watch button tap = start/pause, long press = Check now. Uses your own Gemini API key.",
+  "description": "Listens (only when you start it) to news or conversation and shows a precise, balanced fact-check card on the lens: exact claim, verdict with confidence, why, other view, and sources when live web check is on. Low-confidence claims come back Unverified. Turn your Galaxy Watch bezel to page; watch button tap = start/pause, long press = Check now. Uses your own Gemini API key. Cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.3.0"
+  "version": "1.4.0"
 }

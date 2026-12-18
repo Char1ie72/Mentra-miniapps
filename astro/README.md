@@ -10,11 +10,14 @@ phone-compass page.
 No API keys anywhere. Weather comes from the keyless Open-Meteo API.
 Location is your phone's GPS (or a manual lat/lon you set in Settings);
 it is sent to Open-Meteo rounded to about 1 km, only to fetch the
-forecast. Astronomy is computed on-device.
+forecast. Astronomy is computed on-device. No cards, history or
+recents are saved (v1.1.2): tonight/targets are computed live, the
+cached forecast auto-deletes after 10 minutes and is refetched fresh,
+and only settings (manual location, auto-page) persist.
 
 ## Load it from scratch (Windows, relay route)
 
-This is a brand-new miniapp ("Astro Assistant 2", v1.1.1) with every fix
+This is a brand-new miniapp ("Astro Assistant 2", v1.1.2) with every fix
 built in — phone-UI scrolling, tap controls, auto-paging, and Galaxy
 Watch bezel paging (v1.1.0) and watch-button control (v1.1.1). It installs
 alongside the old Astro Assistant, so there's no extracting over old

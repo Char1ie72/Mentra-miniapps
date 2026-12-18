@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens to a conversation on your glasses and gives an AI overview (summary, key points, decisions, action items). Watch button tap starts/pauses/resumes (never ends it), long press summarises so far, bezel pages the summary. Uses your own free Gemini API key. Heard words are memory-only and auto-delete after you end (default 10 minutes); only the summary is kept.",
+  "description": "Listens to a conversation on your glasses and gives an AI overview (summary, key points, decisions, action items). Watch button tap starts/pauses/resumes (never ends it), long press summarises so far, bezel pages the summary. Uses your own free Gemini API key. Heard words and summary cards are memory-only and auto-delete (default 10 minutes; Don't keep gives the summary 2 minutes to read/share).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "0.3.0"
+  "version": "0.3.1"
 }

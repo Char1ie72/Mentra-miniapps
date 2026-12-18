@@ -34,6 +34,9 @@ export interface RecentSong {
   title: string
   artist: string
   album: string
+  /** Unix ms when loaded; the recent auto-deletes 10 minutes later
+   *  (rolling, per song). Memory-only — never persisted. */
+  addedAt: number
 }
 
 export interface AppState {
@@ -51,6 +54,7 @@ export interface AppState {
   offsetSec: number
   /** Seconds per line for unsynced lyrics. */
   paceSec: number
+  /** Memory-only, each auto-deleting 10 minutes after it was loaded. */
   recents: RecentSong[]
   error: string
   notice: string

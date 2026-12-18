@@ -59,7 +59,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Wingman</h1>
-      <p className="muted small">v1.2.0 · things to say · watch bezel + button</p>
+      <p className="muted small">v1.3.0 · things to say · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking of something to say…" : ""}
@@ -164,6 +164,18 @@ export function App(): JSX.Element {
       {state.cards.length > 0 && (
         <section>
           <h2>Suggestions</h2>
+          <p className="muted small">
+            Cards are memory-only and never saved. They auto-delete{" "}
+            {state.transcriptRetentionMin === 0
+              ? "as soon as they leave the lens (Don\'t keep)"
+              : `after ${state.transcriptRetentionMin} minutes`}
+            .
+          </p>
+          <div className="row">
+            <button type="button" onClick={() => mentra.send("clear-cards", {})}>
+              Clear cards now
+            </button>
+          </div>
           {state.cards.map((card) => (
             <div
               key={card.id}
@@ -311,17 +323,19 @@ export function App(): JSX.Element {
           </select>
         </label>
         <label>
-          Keep heard words for
+          Keep heard words and cards for
           <select value={retentionInput} onChange={(e) => setRetentionInput(Number(e.target.value))}>
             <option value={10}>10 minutes, then auto-delete (default)</option>
             <option value={2}>2 minutes, then auto-delete</option>
-            <option value={0}>Don&apos;t keep — clear after each card</option>
+            <option value={0}>Don&apos;t keep — heard words clear after each card; cards delete when they leave the lens</option>
           </select>
         </label>
         <p className="muted small">
           Heard words are kept only in memory, never saved on the phone,
           and are auto-deleted after the time above (and always when you
-          press Stop). Only cards are kept in history.
+          press Stop). Cards follow the same setting: memory-only,
+          never saved, auto-deleted after the time above — or, on
+          Don&apos;t keep, as soon as they leave the lens.
         </p>
         <div className="row">
           <button type="button" className="primary" onClick={saveSettings}>
@@ -335,7 +349,8 @@ export function App(): JSX.Element {
           key each time a card is made (only when at least 8 new words
           have been heard, or when you tap More ideas). Nothing is sent
           while paused, the transcript is never stored, and it is cleared
-          when you stop — only the suggestion cards above are kept.
+          when you stop. Suggestion cards are memory-only too and
+          auto-delete on the retention setting above.
           Shorter intervals mean more requests against your free-tier
           allowance; each card is one request.
         </p>

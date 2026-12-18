@@ -41,14 +41,15 @@ export interface AppState {
   /** True only while the user has explicitly switched listening on. */
   listening: boolean
   /** True when a listening session is paused (watch button tap or
-   *  phone): transcript/history are kept and resuming continues it.
+   *  phone): transcript/cards are kept (subject to auto-delete) and resuming continues it.
    *  False when idle or fully stopped. */
   paused: boolean
   /** True while a Gemini card request is in flight. */
   thinking: boolean
   lines: TranscriptLine[]
   interim: string
-  /** Newest first. */
+  /** Newest first, memory-only: cards auto-delete on the
+   *  retention setting and are never persisted. */
   cards: InfoCard[]
   currentCardId: number | null
   error: string
@@ -67,8 +68,9 @@ export interface AppState {
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
   pace: "fast" | "normal"
-  /** Minutes heard words are kept in memory only (0 = don't keep:
-   *  cleared after each card). Never persisted. Default 10. */
+  /** Minutes heard words and cards are kept in memory only
+   *  (0 = don't keep: heard words cleared after each card, a card
+   *  kept only while on the lens). Never persisted. Default 10. */
   transcriptRetentionMin: number
   /** Live web check (Google Search grounding). Default OFF: not on
    *  Gemini free tier for Gemini 3 models; needs billing-enabled key. */
@@ -121,8 +123,10 @@ export interface Channels {
   "check-now": Record<string, never>
   "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; liveWebCheck: boolean; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
-  /** Clear heard words now (cards/history are kept). */
+  /** Clear heard words now (cards are kept, subject to auto-delete). */
   "clear-transcript": Record<string, never>
+  /** Clear cards now (listening/heard words untouched). */
+  "clear-cards": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
   "next-page": Record<string, never>
