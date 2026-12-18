@@ -9,6 +9,7 @@ export function App(): JSX.Element {
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
   const [paceInput, setPaceInput] = useState<"fast" | "normal">("fast")
+  const [liveInput, setLiveInput] = useState(false)
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -22,6 +23,7 @@ export function App(): JSX.Element {
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
         setPaceInput(next.pace)
+        setLiveInput(next.liveWebCheck)
       }
     })
     mentra.send("request-state", {})
@@ -48,6 +50,7 @@ export function App(): JSX.Element {
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
       pace: paceInput,
+      liveWebCheck: liveInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -57,7 +60,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Fact Check Lens</h1>
-      <p className="muted small">v1.1.0 · fast verdicts · balanced · watch bezel + button</p>
+      <p className="muted small">v1.2.0 · precise verdicts · balanced · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · checking a claim…" : ""}
@@ -141,8 +144,10 @@ export function App(): JSX.Element {
       <p className="muted small">
         Each check shows the claim, a verdict (True to False, or
         Unverified opinion), why, and the other view stated fairly.
-        Gemini has no live browsing here, so treat cards as a prompt to
-        check — especially for breaking news.
+        Verdicts show a confidence level; low-confidence or
+        opinion/prediction claims come back Unverified rather than a
+        firm verdict. Without Live web check (Settings) Gemini uses
+        knowledge only, so breaking news may be unverified.
       </p>
       <p className="muted small">
         Last glasses input: {state.lastInput
@@ -183,6 +188,7 @@ export function App(): JSX.Element {
                   {card.body.split(/\s+/).filter(Boolean).length} words
                 </span>
               </p>
+              {card.confidence && <p className="muted small">Confidence: {card.confidence}{card.claimType ? ` · ${card.claimType}` : ""}{card.grounded ? " · live web" : " · knowledge only"}{card.sources?.length ? ` · Sources: ${card.sources.join(", ")}` : ""}</p>}
               <p className="card-body">{card.body}</p>
               <div className="row">
                 <button
@@ -301,6 +307,21 @@ export function App(): JSX.Element {
           </select>
         </label>
         <label>
+          Live web check (Google Search)
+          <select value={liveInput ? "on" : "off"} onChange={(e) => setLiveInput(e.target.value === "on")}>
+            <option value="off">Off — knowledge only (free key, default)</option>
+            <option value="on">On — search the web before each verdict</option>
+          </select>
+        </label>
+        <p className="muted small">
+          Live web check is NOT available on a free Gemini key for current
+          models — Google requires a billing-enabled project (then 5,000
+          search requests/month are free, then $14 per 1,000). Leave it off
+          on a free key: if switched on and Google refuses, the app falls
+          back to knowledge-only for that session automatically.
+          {state.liveWebNote ? <> {state.liveWebNote}.</> : null}
+        </p>
+        <label>
           Check for a claim every (Normal pace)
           <select
             value={intervalInput}
@@ -323,8 +344,9 @@ export function App(): JSX.Element {
           chunks of the transcript (the last ~300 words) are sent to Google
           Gemini using your key each time a card is checked. Nothing is
           sent while paused. Shorter intervals mean more requests against
-          your free-tier allowance. Verdicts come from Gemini's knowledge only — no live browsing —
-          so recent events may come back unverified. Each check is one request.
+          your free-tier allowance. Each check is one request (two only if
+          Live web check is on and Google refuses it, then it switches
+          itself off for the session).
         </p>
       </section>
 

@@ -92,20 +92,29 @@ const STORAGE_KEYS = {
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
   pace: "pace",
+  liveWebCheck: "liveWebCheck",
   transcript: "lastTranscript",
   cards: "lastCards",
 } as const
 
-const CARD_PROMPT = `You are a neutral fact-checker listening through smart glasses to news or conversation. The transcript may contain recognition errors; infer sensibly and do not invent facts or personal details about the speakers.
+const CARD_PROMPT = `You are a careful, neutral fact-checker listening through smart glasses to news or conversation. Today is {TODAY}. The transcript may contain recognition errors.
 
-Find the single main claim in the recent speech. Judge only from well-established knowledge. NO live browsing, knowledge cutoff applies: recent/breaking/unsure = "Unverified opinion", why says cannot verify from knowledge alone. Never guess.
+Work silently in this order:
+1. Extract the single main claim EXACTLY as meant: keep its numbers, dates, names, units, negation and qualifiers ("may", "up to", "some"). Never strengthen or soften it. If a key number/name sounds garbled or ambiguous, verdict must be Unverified opinion.
+2. Classify it: Fact, Opinion, or Prediction. Opinions, predictions and value judgements cannot be True/False: verdict Unverified opinion.
+3. Check every element separately: who, what, when, where, how much, compared with what, over what period. A claim with one wrong element is at best Mixed/Mostly false. Watch traps: old statistics presented as current, cherry-picked start dates, correlation stated as cause, quotes out of context, superlatives ("biggest ever"), vague "studies show", percentages without a base, and similar-sounding names/places/dates you might confuse.
+4. {EVIDENCE}
+5. Calibrate confidence honestly. High = well-established or directly sourced. Medium = probably right but an element is uncertain. Low = unsure, recent, disputed or unverifiable: verdict MUST be Unverified opinion. Never guess a number, date or name to fill WHY; if you do not know the correct figure, say so.
+6. Self-check before answering: could the opposite be true? Am I repeating the claim itself as if it were evidence? Would a specialist agree?
 
-Balanced, neutral, no partisan leaning or mocking; attribute disputed claims; state the other view fairly. Opinion/prediction/value judgement = "Unverified opinion".
+Balanced, neutral, no partisan leaning or mocking; attribute disputed claims; state the other view fairly.
 
 Reply in EXACTLY this plain-text format (no markdown, no extra lines):
 VERDICT: <one of: True | Mostly true | Mixed | Mostly false | False | Unverified opinion>
-CLAIM: <under 80 characters, attributed if disputed>
-WHY: <one short line, key fact/number/date if known>
+TYPE: <Fact | Opinion | Prediction>
+CONFIDENCE: <High | Medium | Low>
+CLAIM: <under 90 characters, exact numbers/dates kept, attributed if disputed>
+WHY: <one short line; if claim is wrong, give the correct figure/fact if known>
 OTHER VIEW: <one short line, alternative perspective fairly stated>
 
 Plain British English, very short. Do not repeat previous claims. ALWAYS give a best-effort card if anything claim-like was said, including TV/radio/news and opinions (Unverified opinion). Reply exactly NO_CARD only for pure music lyrics, adverts, or speech with no claim at all.
@@ -208,6 +217,9 @@ registerMiniapp(async (session) => {
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
   let pace: "fast" | "normal" = "fast"
+  let liveWebCheck = false
+  let liveWebNote = ""
+  let liveWebDisabledSession = false
   let pauseTimer: ReturnType<typeof setTimeout> | null = null
   let lastRequestAt = 0
   let lastCheckResult = ""
@@ -304,6 +316,8 @@ registerMiniapp(async (session) => {
       cardShowSec,
       lensDensity,
       pace,
+      liveWebCheck,
+      liveWebNote,
       lastCheckResult,
       lastCheckAt,
       lastRawReply,
@@ -531,6 +545,7 @@ registerMiniapp(async (session) => {
       if (stored[STORAGE_KEYS.pace] === "normal" || stored[STORAGE_KEYS.pace] === "fast") {
         pace = stored[STORAGE_KEYS.pace] as "fast" | "normal"
       }
+      liveWebCheck = stored[STORAGE_KEYS.liveWebCheck] === "1"
       const rawTranscript = stored[STORAGE_KEYS.transcript]
       if (rawTranscript) {
         const parsed: unknown = JSON.parse(rawTranscript)
@@ -745,50 +760,79 @@ registerMiniapp(async (session) => {
     renderStatusLens() // checking replaces any stale card immediately
 
     const titles = cards.slice(0, 6).map((c) => `- ${c.body.split("\n")[0] ?? c.title}`).join("\n")
+    const months = ["January","February","March","April","May","June","July","August","September","October","November","December"]
+    const nowDate = new Date()
+    const today = `${nowDate.getDate()} ${months[nowDate.getMonth()]} ${nowDate.getFullYear()}`
+    const wantGrounded = liveWebCheck && !liveWebDisabledSession
+    const evidence = wantGrounded
+      ? "Use Google Search to verify before judging. Prefer primary/official sources, then reputable reporting; check each source's date and that it supports the exact claim, not a similar one. If search finds no reliable source, verdict Unverified opinion, confidence Low."
+      : "You have NO live browsing and a knowledge cutoff. Judge only from well-established knowledge. Anything recent, breaking, today's figures, or beyond your cutoff = Unverified opinion, confidence Low. Do not present remembered detail as checked fact."
     const prompt =
-      CARD_PROMPT +
+      CARD_PROMPT.replace("{TODAY}", today).replace("{EVIDENCE}", evidence) +
       (titles || "- (none yet)") +
       (consecutiveNoCard >= 2 ? "\n\nYou sat out twice: give a best-effort card now, Unverified opinion if unsure." : "") +
       "\n\nRecent speech:\n" +
       recentContext()
     const wordsAtRequest = totalWords()
 
-    try {
+    const callGemini = async (grounded: boolean): Promise<{text: string; sources: string[]}> => {
       requestCount += 1
       const url =
         "https://generativelanguage.googleapis.com/v1beta/models/" +
         encodeURIComponent(model) +
         ":generateContent"
+      const payload: Record<string, unknown> = {
+        contents: [{parts: [{text: prompt}]}],
+        generationConfig: {temperature: 0, maxOutputTokens: 350},
+      }
+      if (grounded) payload.tools = [{google_search: {}}]
       const request = fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,
         },
-        body: JSON.stringify({
-          contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0.2, maxOutputTokens: 300},
-        }),
+        body: JSON.stringify(payload),
       })
-      // The background JSContext may not support AbortController reliably,
-      // so race the request against a plain timer instead.
       const response = await Promise.race([
         request,
         new Promise<never>((_resolve, reject) =>
           setTimeout(() => reject(new Error("timeout")), 30_000),
         ),
       ])
-
       const bodyText = await response.text()
       if (!response.ok) {
         const err = new Error(geminiErrorMessage(response.status, bodyText))
         ;(err as Error & {httpStatus?: number}).httpStatus = response.status
         throw err
       }
-
       const parsed: unknown = JSON.parse(bodyText)
+      return {text: extractGeminiText(parsed).trim(), sources: extractGroundingSources(parsed)}
+    }
+
+    try {
+      let groundedUsed = false
+      let sources: string[] = []
+      let text = ""
+      if (wantGrounded) {
+        try {
+          const r = await callGemini(true)
+          text = r.text; sources = r.sources; groundedUsed = sources.length > 0
+          liveWebNote = groundedUsed ? `Live web check used (${sources.join(", ")})` : "Live web check on, but no sources returned — treated as knowledge only"
+        } catch (gerr) {
+          // Grounding is not on the Gemini free tier (Gemini 3 models):
+          // a free key gets 429. Fall back once, then stop retrying it
+          // this session so we don't burn double requests every check.
+          liveWebDisabledSession = true
+          liveWebNote = "Live web check unavailable on this key (needs billing-enabled Gemini project) — using knowledge only this session"
+          const r = await callGemini(false)
+          text = r.text
+        }
+      } else {
+        const r = await callGemini(false)
+        text = r.text
+      }
       if (sessionAtRequest !== listeningSession || !listening) return // paused/stopped mid-request
-      const text = extractGeminiText(parsed).trim()
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
       nextCheckAt = Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000)
@@ -805,7 +849,7 @@ registerMiniapp(async (session) => {
       } else {
         consecutiveNoCard = 0
         lastCheckResult = "Verdict card shown on lens"
-        const card = parseCard(text)
+        const card = parseCard(text, sources, groundedUsed)
         cards = [card, ...cards]
         currentCardId = card.id
         page = 0
@@ -843,7 +887,7 @@ registerMiniapp(async (session) => {
     "Unverified opinion",
   ] as const
 
-  function parseCard(text: string): InfoCard {
+  function parseCard(text: string, sources: string[] = [], grounded = false): InfoCard {
     const cleaned = text
       .split("\n")
       .map((l) => l.replace(/^#+\s*/, "").replace(/\*\*/g, "").trim())
@@ -855,7 +899,10 @@ registerMiniapp(async (session) => {
       return line ? line.slice(label.length + 1).trim() : ""
     }
     const rawVerdict = field("VERDICT")
-    const verdict =
+    const rawConfidence = field("CONFIDENCE").toLowerCase()
+    const confidence: "High" | "Medium" | "Low" = rawConfidence.startsWith("high") ? "High" : rawConfidence.startsWith("med") ? "Medium" : "Low"
+    const claimType = field("TYPE") || "Fact"
+    let verdict =
       VERDICTS.find(
         (v) => v.toLowerCase() === rawVerdict.toLowerCase(),
       ) ??
@@ -863,6 +910,11 @@ registerMiniapp(async (session) => {
         rawVerdict.toLowerCase().includes(v.toLowerCase()),
       ) ??
       "Unverified opinion"
+    // Precision gate: never show a firm verdict the model itself is
+    // unsure about, and never mark opinion/prediction true or false.
+    if (confidence === "Low" || /opinion|prediction/i.test(claimType)) verdict = "Unverified opinion"
+    else if (confidence === "Medium" && verdict === "True") verdict = "Mostly true"
+    else if (confidence === "Medium" && verdict === "False") verdict = "Mostly false"
     const claim = field("CLAIM")
     const why = field("WHY")
     const other = field("OTHER VIEW")
@@ -874,19 +926,29 @@ registerMiniapp(async (session) => {
         at: Date.now(),
         title: `Verdict: ${verdict}`,
         verdict,
+        confidence,
+        claimType,
+        sources,
+        grounded,
         body: body || "No detail given.",
       }
     }
     const bodyLines = [
       claim ? `Claim: ${claim}` : "",
+      `Confidence: ${confidence} · ${claimType} · ${grounded ? "live web" : "knowledge only"}`,
       why ? `Why: ${why}` : "",
       other ? `Other view: ${other}` : "",
+      sources.length ? `Sources: ${sources.join(", ")}` : "",
     ].filter(Boolean)
     return {
       id: nextCardId++,
       at: Date.now(),
       title: `Verdict: ${verdict}`,
       verdict,
+      confidence,
+      claimType,
+      sources,
+      grounded,
       body: bodyLines.join("\n"),
     }
   }
@@ -927,6 +989,28 @@ registerMiniapp(async (session) => {
           : "",
       )
       .join("")
+  }
+
+  function extractGroundingSources(parsed: unknown): string[] {
+    try {
+      const cand = (parsed as {candidates?: Array<{groundingMetadata?: {groundingChunks?: Array<{web?: {uri?: string; title?: string}}>}}>}).candidates?.[0]
+      const chunks = cand?.groundingMetadata?.groundingChunks ?? []
+      const domains: string[] = []
+      for (const c of chunks) {
+        const title = (c.web?.title ?? "").trim()
+        const uri = c.web?.uri ?? ""
+        // groundingChunks titles are usually the site domain; URIs are
+        // Google redirect links, so prefer a domain-looking title.
+        let domain = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(title) ? title.toLowerCase() : ""
+        if (!domain) {
+          const m = uri.match(/^https?:\/\/([^/]+)/i)
+          if (m && !/vertexaisearch|google\.com/i.test(m[1])) domain = m[1].replace(/^www\./, "")
+        }
+        if (domain && !domains.includes(domain)) domains.push(domain)
+        if (domains.length >= 3) break
+      }
+      return domains
+    } catch { return [] }
   }
 
   // Automatic card checks while listening. A light 1-second tick; the
@@ -1142,7 +1226,7 @@ registerMiniapp(async (session) => {
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-card", ({id}) => showCard(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace, liveWebCheck: newLive}) => {
     // An empty key field means "keep the stored key" so reopening Settings
     // and only changing the model never wipes the key.
     if (newKey.trim()) apiKey = newKey.trim()
@@ -1153,6 +1237,7 @@ registerMiniapp(async (session) => {
       lensDensity = newDensity
     }
     if (newPace === "fast" || newPace === "normal") pace = newPace
+    if (typeof newLive === "boolean") { liveWebCheck = newLive; liveWebDisabledSession = false; liveWebNote = "" }
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.apiKey]: apiKey,
@@ -1161,6 +1246,7 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
         [STORAGE_KEYS.pace]: pace,
+        [STORAGE_KEYS.liveWebCheck]: liveWebCheck ? "1" : "0",
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""

@@ -25,8 +25,13 @@ export interface InfoCard {
   /** "Verdict: ..." line shown first on the lens. */
   title: string
   verdict: Verdict
-  /** Claim / Why / Other view lines. */
+  /** Claim / Confidence / Why / Other view / Sources lines. */
   body: string
+  confidence?: "High" | "Medium" | "Low"
+  claimType?: string
+  /** Source domains when live web check actually grounded the card. */
+  sources?: string[]
+  grounded?: boolean
 }
 
 /** How much card text is packed onto each lens page (wrap width). */
@@ -62,6 +67,10 @@ export interface AppState {
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
   pace: "fast" | "normal"
+  /** Live web check (Google Search grounding). Default OFF: not on
+   *  Gemini free tier for Gemini 3 models; needs billing-enabled key. */
+  liveWebCheck: boolean
+  liveWebNote: string
   lastCheckResult: string
   lastCheckAt: number | null
   lastRawReply: string
@@ -107,7 +116,7 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "check-now": Record<string, never>
-  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"}
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"; liveWebCheck: boolean}
   "clear-all": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
