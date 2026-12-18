@@ -2,7 +2,8 @@
  * Fact Check Lens — background JSContext entry point.
  *
  * ONLY while the user has explicitly switched listening on, it
- * transcribes the news / conversation and every so often asks Gemini
+ * transcribes the news / conversation and, on a pause in speech (Fast
+ * pace, default), asks Gemini
  * to fact-check the main claim just heard: a balanced card with the
  * claim in brief, a verdict (True / Mostly true / Mixed / Mostly
  * false / False / Unverified opinion), why in 1-2 lines, and one
@@ -19,7 +20,7 @@
  * and stay neutral with no partisan leaning. Treat cards as a prompt
  * to check, not gospel.
  *
- * Privacy: while listening, chunks of transcript (the last ~800 words)
+ * Privacy: while listening, chunks of transcript (the last ~300 words)
  * are sent to Google's Gemini API using the user's own API key (entered
  * in the phone UI Settings, stored in session.storage, never bundled
  * with the app, never sent back to the UI layer). Stop listening any
@@ -73,9 +74,9 @@ const DEFAULT_DENSITY: LensDensity = "dense"
 /** Lines in the G1 firmware text wall — card pages use all of them. */
 const LENS_LINES_PER_PAGE = 5
 /** Minimum new words of speech before an automatic card check. */
-const MIN_NEW_WORDS = 25
+const MIN_NEW_WORDS = 10
 /** Words of recent transcript sent as context with each request. */
-const CONTEXT_WORDS = 800
+const CONTEXT_WORDS = 300
 /** Bezel command notifications are debounced so one turn can't skip pages. */
 const BEZEL_DEBOUNCE_MS = 250
 /** Seconds auto-paging pauses after a bezel page turn (at least). */
@@ -90,23 +91,24 @@ const STORAGE_KEYS = {
   intervalSec: "intervalSec",
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
+  pace: "pace",
   transcript: "lastTranscript",
   cards: "lastCards",
 } as const
 
 const CARD_PROMPT = `You are a neutral fact-checker listening through smart glasses to news or conversation. The transcript may contain recognition errors; infer sensibly and do not invent facts or personal details about the speakers.
 
-Find the single main factual claim in the recent speech that is worth checking. Judge it only from well-established knowledge. You have NO live browsing and your knowledge has a cutoff: for very recent events, breaking news, today's figures, or anything you are unsure about, the verdict must be "Unverified opinion" and the why must say it cannot be verified from knowledge alone. Never guess a verdict to sound confident.
+Find the single main claim in the recent speech. Judge only from well-established knowledge. NO live browsing, knowledge cutoff applies: recent/breaking/unsure = "Unverified opinion", why says cannot verify from knowledge alone. Never guess.
 
-Be balanced and neutral: no partisan leaning, no mocking, attribute disputed claims ("supporters say...", "critics say..."), and state the alternative view fairly in its strongest reasonable form, even when the claim is true or false. If the claim is really an opinion, prediction or value judgement rather than a checkable fact, verdict is "Unverified opinion".
+Balanced, neutral, no partisan leaning or mocking; attribute disputed claims; state the other view fairly. Opinion/prediction/value judgement = "Unverified opinion".
 
 Reply in EXACTLY this plain-text format (no markdown, no extra lines):
 VERDICT: <one of: True | Mostly true | Mixed | Mostly false | False | Unverified opinion>
-CLAIM: <the claim in brief, under 90 characters, attributed if disputed>
-WHY: <1-2 short lines: the evidence for the verdict, key fact/number/date if known>
-OTHER VIEW: <one short line fairly stating the alternative perspective>
+CLAIM: <under 80 characters, attributed if disputed>
+WHY: <one short line, key fact/number/date if known>
+OTHER VIEW: <one short line, alternative perspective fairly stated>
 
-Plain British English, short sentences, suitable for a small glasses display. Do not repeat a claim already covered in the previous claims list. If there is no checkable claim in the recent speech (small talk, music lyrics, adverts, logistics, repetition, too little substance), reply with exactly: NO_CARD
+Plain British English, very short. Do not repeat previous claims. ALWAYS give a best-effort card if anything claim-like was said, including TV/radio/news and opinions (Unverified opinion). Reply exactly NO_CARD only for pure music lyrics, adverts, or speech with no claim at all.
 
 Previous claims already checked (do not repeat these):
 `
@@ -205,6 +207,13 @@ registerMiniapp(async (session) => {
   let intervalSec = DEFAULT_INTERVAL_SEC
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
+  let pace: "fast" | "normal" = "fast"
+  let pauseTimer: ReturnType<typeof setTimeout> | null = null
+  let lastRequestAt = 0
+  let lastCheckResult = ""
+  let lastCheckAt: number | null = null
+  let lastRawReply = ""
+  let consecutiveNoCard = 0
   /** True only while a card is within its on-lens display window. */
   let cardOnLens = false
   let cardPageTimer: ReturnType<typeof setTimeout> | null = null
@@ -260,9 +269,19 @@ registerMiniapp(async (session) => {
   function refreshCardPages(): void {
     const card = currentCard()
     // Title is line 1 of page 1; pages fill the full 5-line wall.
-    cardPages = card
-      ? paginate(`${card.title}\n${card.body}`, lensWidth(), LENS_LINES_PER_PAGE)
-      : []
+    if (card) {
+      // Page 1 = verdict + claim only (the fast answer); why / other
+      // view follow on later pages.
+      const bodyLines = card.body.split("\n")
+      const claimLine = bodyLines.find((l) => l.startsWith("Claim:")) ?? ""
+      const rest = bodyLines.filter((l) => l !== claimLine).join("\n")
+      cardPages = [
+        ...paginate(`${card.title}\n${claimLine}`.trim(), lensWidth(), LENS_LINES_PER_PAGE),
+        ...(rest ? paginate(rest, lensWidth(), LENS_LINES_PER_PAGE) : []),
+      ]
+    } else {
+      cardPages = []
+    }
     page = Math.min(page, Math.max(cardPages.length - 1, 0))
   }
 
@@ -284,6 +303,11 @@ registerMiniapp(async (session) => {
       intervalSec,
       cardShowSec,
       lensDensity,
+      pace,
+      lastCheckResult,
+      lastCheckAt,
+      lastRawReply,
+      minNewWords: MIN_NEW_WORDS,
       cardOnLens,
       requestCount,
       newWords: newWords(),
@@ -366,6 +390,10 @@ registerMiniapp(async (session) => {
       renderLens(header, error)
       return
     }
+    if (thinking && listening) {
+      renderLens(header, "● checking…")
+      return
+    }
     const card = currentCard()
     if (cardOnLens && card && cardPages.length > 0) {
       // Card pages use the FULL 5-line wall: no separate header or
@@ -386,7 +414,7 @@ registerMiniapp(async (session) => {
       return
     }
     if (listening) {
-      renderLens(header, thinking ? "● listening — thinking…" : "● listening")
+      renderLens(header, !apiKey ? "● listening\nNo Gemini key yet" : `● listening · ${newWords()}/${MIN_NEW_WORDS} words`)
     } else {
       renderLens(header, "○ paused")
     }
@@ -500,6 +528,9 @@ registerMiniapp(async (session) => {
       ) {
         lensDensity = storedDensity
       }
+      if (stored[STORAGE_KEYS.pace] === "normal" || stored[STORAGE_KEYS.pace] === "fast") {
+        pace = stored[STORAGE_KEYS.pace] as "fast" | "normal"
+      }
       const rawTranscript = stored[STORAGE_KEYS.transcript]
       if (rawTranscript) {
         const parsed: unknown = JSON.parse(rawTranscript)
@@ -565,7 +596,9 @@ registerMiniapp(async (session) => {
     notice = ""
     hideCardFromLens()
     if (!resume || startedAt === null) startedAt = Date.now()
-    nextCheckAt = Date.now() + intervalSec * 1000
+    nextCheckAt = Date.now() + (pace === "fast" ? 4000 : 10000)
+    lastCheckResult = apiKey ? `Waiting for speech (0/${MIN_NEW_WORDS} words)` : "No Gemini key saved — paste it in Settings below"
+    lastCheckAt = Date.now()
 
     unsubscribeTranscription = session.transcription.on((data) => {
       const text = data.text.trim()
@@ -577,7 +610,19 @@ registerMiniapp(async (session) => {
           lines.push({at: Date.now(), text, language: data.language})
         }
         interim = ""
+        if (!thinking) {
+          lastCheckResult = newWords() >= MIN_NEW_WORDS ? "Enough speech heard — checking shortly" : `Waiting for more speech (${newWords()}/${MIN_NEW_WORDS} words)`
+          lastCheckAt = Date.now()
+        }
         pushState()
+        if (!cardOnLens && !error) renderStatusLens()
+        // Fast trigger: a pause after speech = check now, don't wait
+        // for a fixed interval while the news moves on.
+        if (pauseTimer) clearTimeout(pauseTimer)
+        pauseTimer = setTimeout(() => {
+          pauseTimer = null
+          if (listening && !thinking && newWords() >= MIN_NEW_WORDS && Date.now() - lastRequestAt >= (pace === "fast" ? 20000 : 40000)) void requestCard(false)
+        }, pace === "fast" ? 2500 : 4000)
         // Transcript is phone-UI only: heard words never go on the lens.
       } else {
         interim = text
@@ -599,6 +644,7 @@ registerMiniapp(async (session) => {
     listening = false
     paused = true
     listeningSession += 1
+    if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null }
     if (unsubscribeTranscription) {
       unsubscribeTranscription()
       unsubscribeTranscription = null
@@ -616,6 +662,7 @@ registerMiniapp(async (session) => {
     listening = false
     paused = false
     listeningSession += 1
+    if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null }
     if (unsubscribeTranscription) {
       unsubscribeTranscription()
       unsubscribeTranscription = null
@@ -660,6 +707,10 @@ registerMiniapp(async (session) => {
    */
   async function requestCard(force: boolean): Promise<void> {
     if (!listening || thinking) return
+    if (force && newWords() === 0 && interim.trim()) {
+      lines.push({at: Date.now(), text: interim.trim()})
+      interim = ""
+    }
     if (newWords() === 0) {
       if (force) {
         notice = "No new speech yet to check."
@@ -668,30 +719,37 @@ registerMiniapp(async (session) => {
       return
     }
     if (!force && newWords() < MIN_NEW_WORDS) return
+    if (!force && Date.now() - lastRequestAt < (pace === "fast" ? 20000 : 40000)) return
 
     if (!apiKey) {
       error =
         "No Gemini API key saved yet. Paste your free key in Settings in the phone app — listening continues, but no cards until then."
-      nextCheckAt = Date.now() + intervalSec * 1000
+      nextCheckAt = Date.now() + 15000
+      lastCheckResult = "No Gemini key saved — paste it in Settings below"
+      lastCheckAt = Date.now()
       pushState()
       renderStatusLens()
       return
     }
 
     thinking = true
+    lastRequestAt = Date.now()
+    lastCheckResult = "Asking Gemini to check the claim…"
+    lastCheckAt = Date.now()
+    clearLensFlash()
     const myRequest = ++requestSeq
     const sessionAtRequest = listeningSession
     error = ""
     notice = ""
     pushState()
-    // Don't overwrite a card still in its display window.
-    if (!cardOnLens) renderStatusLens()
+    renderStatusLens() // checking replaces any stale card immediately
 
-    const titles = cards.slice(0, 10).map((c) => `- ${c.body.split("\n")[0] ?? c.title}`).join("\n")
+    const titles = cards.slice(0, 6).map((c) => `- ${c.body.split("\n")[0] ?? c.title}`).join("\n")
     const prompt =
       CARD_PROMPT +
       (titles || "- (none yet)") +
-      "\n\nRecent conversation transcript:\n" +
+      (consecutiveNoCard >= 2 ? "\n\nYou sat out twice: give a best-effort card now, Unverified opinion if unsure." : "") +
+      "\n\nRecent speech:\n" +
       recentContext()
     const wordsAtRequest = totalWords()
 
@@ -709,7 +767,7 @@ registerMiniapp(async (session) => {
         },
         body: JSON.stringify({
           contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0.2, maxOutputTokens: 400},
+          generationConfig: {temperature: 0.2, maxOutputTokens: 300},
         }),
       })
       // The background JSContext may not support AbortController reliably,
@@ -717,7 +775,7 @@ registerMiniapp(async (session) => {
       const response = await Promise.race([
         request,
         new Promise<never>((_resolve, reject) =>
-          setTimeout(() => reject(new Error("timeout")), 60_000),
+          setTimeout(() => reject(new Error("timeout")), 30_000),
         ),
       ])
 
@@ -733,11 +791,20 @@ registerMiniapp(async (session) => {
       const text = extractGeminiText(parsed).trim()
       // Whatever Gemini decided, this stretch of speech is now covered.
       coveredWords = wordsAtRequest
-      nextCheckAt = Date.now() + intervalSec * 1000
+      nextCheckAt = Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000)
+      lastRawReply = text.replace(/\s+/g, " ").slice(0, 120)
+      lastCheckAt = Date.now()
 
-      if (!text || text === "NO_CARD" || text.startsWith("NO_CARD")) {
-        notice = "No checkable claim in that stretch — still listening."
+      if (!text) {
+        lastCheckResult = "Gemini returned an empty reply — will try again"
+        notice = "Gemini returned an empty reply — still listening."
+      } else if (/^NO_CARD[.!]?$/i.test(text)) {
+        consecutiveNoCard += 1
+        lastCheckResult = "Checked — no claim in that stretch"
+        notice = "No claim in that stretch — still listening."
       } else {
+        consecutiveNoCard = 0
+        lastCheckResult = "Verdict card shown on lens"
         const card = parseCard(text)
         cards = [card, ...cards]
         currentCardId = card.id
@@ -751,7 +818,9 @@ registerMiniapp(async (session) => {
       const httpStatus = (err as {httpStatus?: number})?.httpStatus
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
-        Date.now() + intervalSec * 1000 * (httpStatus === 429 ? 2 : 1)
+        Date.now() + (pace === "fast" ? 20000 : intervalSec * 1000) * (httpStatus === 429 ? 2 : 1)
+      lastCheckResult = httpStatus ? `Gemini error HTTP ${httpStatus}` : "Gemini request failed"
+      lastCheckAt = Date.now()
       error =
         err instanceof Error && err.message === "timeout"
           ? "Gemini took too long to reply. Still listening — will try again shortly."
@@ -860,7 +929,7 @@ registerMiniapp(async (session) => {
       .join("")
   }
 
-  // Automatic card checks while listening. A light 5-second tick; the
+  // Automatic card checks while listening. A light 1-second tick; the
   // real gates are nextCheckAt, enough new speech, and no request in
   // flight (all checked inside requestCard).
   setInterval(() => {
@@ -870,11 +939,11 @@ registerMiniapp(async (session) => {
       // Not enough new speech yet — check again in a few seconds rather
       // than resetting the full interval, so a card follows soon after
       // the conversation picks up.
-      nextCheckAt = Date.now() + 5000
+      nextCheckAt = Date.now() + 2000
       return
     }
     void requestCard(false)
-  }, 5000)
+  }, 1000)
 
   // ---- paging -----------------------------------------------------------
 
@@ -1073,7 +1142,7 @@ registerMiniapp(async (session) => {
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-card", ({id}) => showCard(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, intervalSec: newInterval, cardShowSec: newCardShow, lensDensity: newDensity, pace: newPace}) => {
     // An empty key field means "keep the stored key" so reopening Settings
     // and only changing the model never wipes the key.
     if (newKey.trim()) apiKey = newKey.trim()
@@ -1083,6 +1152,7 @@ registerMiniapp(async (session) => {
     if (newDensity === "comfortable" || newDensity === "dense" || newDensity === "maximum") {
       lensDensity = newDensity
     }
+    if (newPace === "fast" || newPace === "normal") pace = newPace
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.apiKey]: apiKey,
@@ -1090,6 +1160,7 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.intervalSec]: String(intervalSec),
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
+        [STORAGE_KEYS.pace]: pace,
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""

@@ -8,6 +8,7 @@ export function App(): JSX.Element {
   const [intervalInput, setIntervalInput] = useState(45)
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [paceInput, setPaceInput] = useState<"fast" | "normal">("fast")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -20,6 +21,7 @@ export function App(): JSX.Element {
         setIntervalInput(next.intervalSec)
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
+        setPaceInput(next.pace)
       }
     })
     mentra.send("request-state", {})
@@ -45,6 +47,7 @@ export function App(): JSX.Element {
       intervalSec: intervalInput,
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
+      pace: paceInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -54,7 +57,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Fact Check Lens</h1>
-      <p className="muted small">v1.0.1 · balanced verdicts · watch bezel + button</p>
+      <p className="muted small">v1.1.0 · fast verdicts · balanced · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · checking a claim…" : ""}
@@ -64,8 +67,8 @@ export function App(): JSX.Element {
       </p>
       <p className="muted small">
         Gemini requests this session: {state.requestCount} · new speech
-        since last check: {state.newWords} words · checks every{" "}
-        {state.intervalSec}s while listening · card pages show on the
+        since last check: {state.newWords}/{state.minNewWords} words ·{" "}
+        {state.pace === "fast" ? "Fast pace: checks on a pause in speech" : `checks every ${state.intervalSec}s`} · card pages show on the
         lens for {state.cardShowSec}s each, auto-advancing, then the
         card auto-hides
       </p>
@@ -79,6 +82,13 @@ export function App(): JSX.Element {
       )}
       {state.error && <p className="error">{state.error}</p>}
       {state.notice && !state.error && <p className="muted">{state.notice}</p>}
+      {state.lastCheckResult && (
+        <p className="muted small">
+          Status: {state.lastCheckResult}
+          {state.lastCheckAt ? ` · ${new Date(state.lastCheckAt).toLocaleTimeString("en-GB")}` : ""}
+          {state.lastRawReply ? <><br />Last Gemini reply: {state.lastRawReply}</> : null}
+        </p>
+      )}
 
       <div className="row">
         {!listening ? (
@@ -284,7 +294,14 @@ export function App(): JSX.Element {
           showing reflows straight away.
         </p>
         <label>
-          Check for a claim every
+          Pace
+          <select value={paceInput} onChange={(e) => setPaceInput(e.target.value as "fast" | "normal")}>
+            <option value="fast">Fast — check on a pause (default)</option>
+            <option value="normal">Normal — slower, fewer requests</option>
+          </select>
+        </label>
+        <label>
+          Check for a claim every (Normal pace)
           <select
             value={intervalInput}
             onChange={(e) => setIntervalInput(Number(e.target.value))}
@@ -303,7 +320,7 @@ export function App(): JSX.Element {
         </div>
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. While listening,
-          chunks of the transcript (the last ~800 words) are sent to Google
+          chunks of the transcript (the last ~300 words) are sent to Google
           Gemini using your key each time a card is checked. Nothing is
           sent while paused. Shorter intervals mean more requests against
           your free-tier allowance. Verdicts come from Gemini's knowledge only — no live browsing —

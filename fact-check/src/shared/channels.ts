@@ -61,6 +61,11 @@ export interface AppState {
   /** Lens text density for card pages: comfortable (38 chars/line),
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
+  pace: "fast" | "normal"
+  lastCheckResult: string
+  lastCheckAt: number | null
+  lastRawReply: string
+  minNewWords: number
   /** True while the current card is actually showing on the lens
    *  (false once it has auto-hidden back to the listening indicator). */
   cardOnLens: boolean
@@ -102,7 +107,7 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "check-now": Record<string, never>
-  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity}
+  "save-settings": {apiKey: string; model: string; intervalSec: number; cardShowSec: number; lensDensity: LensDensity; pace: "fast" | "normal"}
   "clear-all": Record<string, never>
   "show-card": {id: number}
   "share-card": {id: number}
