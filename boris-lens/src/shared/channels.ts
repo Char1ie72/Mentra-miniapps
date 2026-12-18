@@ -1,6 +1,10 @@
 /**
  * Typed channel registry — single source of truth for messages between the
  * background JSContext (glasses logic) and the UI WebView (phone screen).
+ *
+ * Privacy shape: Q&A history (exchanges) lives only in background
+ * memory, auto-deletes after the retention setting, and is never
+ * persisted. Any history an old version saved is purged on load.
  */
 
 export interface Exchange {
@@ -35,6 +39,10 @@ export interface AppState {
   notice: string
   hasKey: boolean
   model: string
+  /** Minutes Q&A history is kept in memory only (0 = don't keep:
+   *  cleared once each answer has been shown). Never persisted.
+   *  Default 10. */
+  historyRetentionMin: number
   cardShowSec: number
   lensDensity: LensDensity
   answerOnLens: boolean
@@ -56,8 +64,11 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
   "ask-text": {question: string}
-  "save-settings": {apiKey: string; model: string; cardShowSec: number; lensDensity: LensDensity; wakeWordRequired: boolean}
+  "save-settings": {apiKey: string; model: string; cardShowSec: number; lensDensity: LensDensity; wakeWordRequired: boolean; historyRetentionMin: number}
   "clear-all": Record<string, never>
+  /** Clear Q&A history now (listening and any in-flight question
+   *  are left untouched). */
+  "clear-history": Record<string, never>
   "show-exchange": {id: number}
   "share-exchange": {id: number}
   "next-page": Record<string, never>

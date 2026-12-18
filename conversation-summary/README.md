@@ -1,4 +1,4 @@
-# Conversation Summary — Mentra miniapp (v0.2.1)
+# Conversation Summary — Mentra miniapp (v0.3.0)
 
 A Mentra miniapp for display glasses (built/tested against the Even Realities
 G1 profile): it listens to a conversation, transcribes it, and when you end
@@ -39,10 +39,18 @@ typed channel bus (`src/shared/channels.ts`).
   default, editable in Settings) and the overview is paged on the lens
   (~38 characters × 6 lines per page) and shown in full on the phone with
   Copy / Share.
-- The last transcript, summary, model and API key persist on the phone
-  (`session.storage`), so reopening the miniapp restores them. Errors
-  (missing key, empty transcript, rate limit, bad key/model, timeout) keep
-  the transcript and offer "Summarise again".
+- Heard words are **memory-only** (v0.3.0): never saved on the phone,
+  never pruned mid-session however long the conversation, and
+  auto-deleted after you end it — 10 minutes by default, 2 minutes, or
+  "Don't keep" (deleted right after the summary is made, or on ending
+  without one) in Settings. Pausing and watch long-press interim
+  summaries never delete them; starting a new session clears the old
+  transcript; "Clear heard words now" clears them immediately. Only
+  the summary, model, retention setting and API key persist
+  (`session.storage`), so reopening the miniapp restores the summary,
+  and any transcript an old version saved is purged on load. Errors
+  (missing key, rate limit, bad key/model, timeout) keep the heard
+  words until the auto-delete time and offer "Summarise again".
 
 ## Setup (first use)
 
@@ -135,18 +143,20 @@ Nothing has been hosted or published for this prototype.
 
 - While listening, speech is transcribed by Mentra's transcription service
   (the SDK's `session.transcription`); this app only receives the text.
-- The transcript stays on the phone until you end the conversation. At that
-  point it is sent to **Google's Gemini API** using your own API key, on
+- The transcript stays in memory on the phone until you end the
+  conversation (or ask for an interim summary). At that point it is
+  sent to **Google's Gemini API** using your own API key, on
   the **free tier** unless you enable billing on that key's project. Check
   Google's free-tier data-use terms before summarising sensitive
   conversations.
 - Phone notifications are read only to match Galaxy Watch bezel command
   titles (`G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`); every
   other notification is ignored and never stored, shown or sent anywhere.
-- The API key, last transcript and last summary are stored locally on the
-  phone in the miniapp's `session.storage` namespace. "Clear transcript &
-  summary" wipes the transcript/summary (the key stays until you replace
-  it).
+- The API key, retention setting and last summary are stored locally on
+  the phone in the miniapp's `session.storage` namespace; heard words
+  are never stored and auto-delete after you end (see above). "Clear
+  heard words now" wipes them immediately; "Clear transcript &
+  summary" wipes both (the key stays until you replace it).
 - Be considerate: tell people you're transcribing a conversation with
   them.
 
@@ -162,10 +172,11 @@ Nothing has been hosted or published for this prototype.
   reads `session.capabilities.display` for the real size), and background
   `fetch` (the host polyfill provides it per the SDK docs) all need a
   first on-device run to confirm.
-- One conversation at a time; only the most recent transcript/summary is
-  kept. No speaker diarisation labels in v1 (transcription is
+- One conversation at a time; only the most recent summary is kept, and
+  the transcript is memory-only until it auto-deletes after ending. No
+  speaker diarisation labels in v1 (transcription is
   auto-language-detect; final lines are timestamped).
 - Very long conversations are sent to Gemini in one request; free-tier
   rate/token limits may reject extremely long transcripts (the error is
-  shown and the transcript kept).
+  shown and the transcript kept until its auto-delete time).
 - The icon is the scaffold's 1×1 placeholder PNG.

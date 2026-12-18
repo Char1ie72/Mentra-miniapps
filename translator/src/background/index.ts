@@ -28,8 +28,14 @@
  * open miniapp receives these; dedupe/debounce are shared with paging.
  *
  * Privacy: speech is transcribed/translated by Mentra's cloud only
- * while listening is on. Nothing is sent anywhere by this app itself;
- * history is stored on the phone only; sharing is manual only.
+ * while listening is on. Nothing is sent anywhere by this app itself.
+ * Translation history (translations + originals) lives only in
+ * background memory, auto-deletes after the retention setting
+ * (default 10 minutes; 0 = "don't keep": not added to history, held
+ * only briefly as the ephemeral last translation so the lens and the
+ * watch long-press re-show still work, then deleted), and is never
+ * persisted. Any history an old version saved is purged on load.
+ * Sharing is manual only.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -67,8 +73,20 @@ const LENS_LINES_PER_PAGE = 5
 const WATCH_DEBOUNCE_MS = 250
 const BEZEL_PAUSE_SEC = 30
 const MANUAL_PAGE_PAUSE_SEC = 15
-/** Cap stored history so storage stays small. */
+/** Cap in-memory history so it stays small. */
 const MAX_HISTORY = 100
+/** Translations (and originals) are memory-only and auto-deleted
+ *  after this many minutes (rolling, from arrival). 0 = don't keep:
+ *  not added to history at all. */
+const DEFAULT_RETENTION_MIN = 10
+const ALLOWED_RETENTION_MIN = [10, 2, 0]
+/** "Don't keep" grace: the ephemeral last translation is held this
+ *  long from arrival so the lens can show it and a watch long press
+ *  can re-show it briefly; it is deleted once past this window and
+ *  no longer on the lens (never mid-display). */
+const DONT_KEEP_GRACE_MS = 90_000
+/** Idle prune tick, so expiry happens even with no new speech. */
+const PRUNE_TICK_MS = 5000
 const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
 const STORAGE_KEYS = {
@@ -76,7 +94,12 @@ const STORAGE_KEYS = {
   hideSec: "hideSec",
   lensDensity: "lensDensity",
   pace: "pace",
-  history: "lastHistory",
+  historyRetentionMin: "historyRetentionMin",
+  // Legacy key from versions that persisted history. Only ever
+  // overwritten with "" now, to purge anything an old version saved;
+  // it is never read back. There is deliberately no history storage
+  // key: translations/originals are never persisted.
+  legacyHistory: "lastHistory",
 } as const
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -213,9 +236,17 @@ function matchWatchCommand(title: string, content: string): WatchCommand | null 
 registerMiniapp(async (session) => {
   const ui = session.ui as unknown as UIModule<Channels>
   let listening = false
+  /** Memory-only translation history (retention > 0 only). */
   let history: TranslationItem[] = []
+  let historyRetentionMin = DEFAULT_RETENTION_MIN
+  /** "Don't keep" ephemeral last translation: never in history, held
+   *  only until ephemeralExpiresAt (and until it leaves the lens) so
+   *  the lens display and watch long-press re-show still work. */
+  let ephemeral: TranslationItem | null = null
+  let ephemeralExpiresAt: number | null = null
   let interim = ""
   let interimSource = ""
+  let interimAt: number | null = null
   let currentId: number | null = null
   let error = ""
   let notice = ""
@@ -266,7 +297,16 @@ registerMiniapp(async (session) => {
   let manualPageAt = 0
 
   function currentItem(): TranslationItem | null {
+    if (ephemeral && ephemeral.id === currentId) return ephemeral
     return history.find((h) => h.id === currentId) ?? null
+  }
+
+  /** Newest translation still held, from history or the ephemeral
+   *  "don't keep" slot — what a watch long press re-shows. */
+  function lastItem(): TranslationItem | null {
+    const newest = history[0] ?? null
+    if (ephemeral && (!newest || ephemeral.at >= newest.at)) return ephemeral
+    return newest
   }
 
   function lensWidth(): number {
@@ -301,6 +341,7 @@ registerMiniapp(async (session) => {
     return {
       listening,
       history,
+      historyRetentionMin,
       interim,
       interimSource,
       currentId,
@@ -446,6 +487,9 @@ registerMiniapp(async (session) => {
           armPageTimer()
         } else {
           onLens = false
+          // Leaving the lens may make a "don't keep" translation
+          // deletable straight away.
+          pruneHistory()
           pushState()
           renderStatusLens()
         }
@@ -460,17 +504,121 @@ registerMiniapp(async (session) => {
     interimOnLens = false
   }
 
-  // ---- persistence ------------------------------------------------------
+  // ---- privacy: memory-only history, rolling auto-delete ----------------
 
-  async function persistHistory(): Promise<void> {
+  /** Overwrite any history an old version persisted. Never read back. */
+  async function purgeLegacyHistory(): Promise<void> {
     try {
       await session.storage.setMultiple({
-        [STORAGE_KEYS.history]: JSON.stringify(history.slice(0, MAX_HISTORY)),
+        [STORAGE_KEYS.legacyHistory]: "",
       })
     } catch {
       // best-effort
     }
   }
+
+  /**
+   * Rolling auto-delete. History entries (translation + original)
+   * older than the retention setting are dropped, including the
+   * current/last translation — if it is still on the lens, it comes
+   * off the lens too. Retention 0 ("don't keep") holds no history at
+   * all; the ephemeral last translation is dropped once past its
+   * brief grace window and no longer displayed (never mid-display,
+   * so a long translation is not yanked away while being read; once
+   * hidden past the window it cannot be re-shown). A stale interim
+   * and the gating transcription are dropped on the same clock.
+   * Returns true if anything changed (caller pushes state).
+   */
+  function pruneHistory(now = Date.now()): boolean {
+    let changed = false
+    if (historyRetentionMin === 0) {
+      if (history.length > 0) {
+        history = []
+        changed = true
+      }
+    } else {
+      const cutoff = now - historyRetentionMin * 60_000
+      const kept = history.filter((h) => h.at >= cutoff)
+      if (kept.length !== history.length) {
+        history = kept
+        changed = true
+      }
+    }
+    if (
+      ephemeral &&
+      ephemeralExpiresAt !== null &&
+      now >= ephemeralExpiresAt &&
+      !(onLens && !interimOnLens && currentId === ephemeral.id)
+    ) {
+      ephemeral = null
+      ephemeralExpiresAt = null
+      changed = true
+    }
+    // Current translation expired (from history or the ephemeral
+    // slot): take it off the lens and drop the reference, so the
+    // last-translation re-show cannot resurrect it.
+    if (currentId !== null && !currentItem()) {
+      if (onLens && !interimOnLens) {
+        hideFromLens()
+        pages = []
+        page = 0
+      }
+      currentId = lastItem()?.id ?? null
+      changed = true
+    }
+    const interimLimitMs =
+      historyRetentionMin === 0
+        ? DONT_KEEP_GRACE_MS
+        : historyRetentionMin * 60_000
+    if (interim && interimAt !== null && now - interimAt >= interimLimitMs) {
+      interim = ""
+      interimSource = ""
+      interimAt = null
+      if (interimOnLens) hideFromLens()
+      changed = true
+    }
+    // Original-speech text held only to gate target-language echoes;
+    // the gate itself only looks back 15s, so drop it promptly.
+    if (lastTranscription && now - lastTranscription.at > 60_000) {
+      lastTranscription = null
+    }
+    if (pendingInterim && now - pendingInterim.at >= PENDING_INTERIM_MS) {
+      pendingInterim = null
+    }
+    if (changed) {
+      refreshPages()
+      renderStatusLens()
+    }
+    return changed
+  }
+
+  /** Clear translations now: history, the ephemeral last translation
+   *  and any interim/original held for gating. Listening state is
+   *  untouched (unlike clear-all, which also stops). */
+  function clearHistoryNow(): void {
+    history = []
+    ephemeral = null
+    ephemeralExpiresAt = null
+    interim = ""
+    interimSource = ""
+    interimAt = null
+    pendingInterim = null
+    lastTranscription = null
+    currentId = null
+    hideFromLens()
+    pages = []
+    page = 0
+    notice = "Translations cleared."
+    void purgeLegacyHistory()
+    pushState()
+    renderStatusLens()
+  }
+
+  // Idle expiry: prune on a tick so translations auto-delete even
+  // when no new speech arrives.
+  setInterval(() => {
+    if (pruneHistory()) pushState()
+  }, PRUNE_TICK_MS)
 
   async function hydrate(): Promise<void> {
     try {
@@ -491,30 +639,24 @@ registerMiniapp(async (session) => {
       }
       const storedPace = stored[STORAGE_KEYS.pace]
       if (storedPace === "fast" || storedPace === "normal") pace = storedPace
-      const rawHistory = stored[STORAGE_KEYS.history]
-      if (rawHistory) {
-        const parsed: unknown = JSON.parse(rawHistory)
-        if (Array.isArray(parsed)) {
-          history = parsed.filter(
-            (h): h is TranslationItem =>
-              typeof h === "object" &&
-              h !== null &&
-              typeof (h as TranslationItem).text === "string" &&
-              // Drop any target-language echoes saved by v1.0.0.
-              normalizeLanguage((h as TranslationItem).sourceLanguage) !==
-                baseLanguage(targetLanguage),
-          )
+      const storedRetentionRaw = stored[STORAGE_KEYS.historyRetentionMin]
+      if (storedRetentionRaw !== undefined && storedRetentionRaw !== "") {
+        const storedRetention = Number(storedRetentionRaw)
+        if (ALLOWED_RETENTION_MIN.includes(storedRetention)) {
+          historyRetentionMin = storedRetention
         }
       }
-      if (history.length > 0) {
-        currentId = history[0].id
-        nextId = Math.max(...history.map((h) => h.id)) + 1
-      }
-      // Restored history is phone-UI only; nothing goes back on the lens
-      // and listening never resumes on its own.
+      // History is memory-only and never restored. Anything an old
+      // version saved under the legacy key is purged below, unread.
+      // Listening never resumes on its own.
     } catch {
       // first run: start clean
     }
+    history = []
+    ephemeral = null
+    ephemeralExpiresAt = null
+    currentId = null
+    await purgeLegacyHistory()
     refreshPages()
     pushState()
     renderStatusLens()
@@ -574,6 +716,7 @@ registerMiniapp(async (session) => {
     if (interimOnLens) {
       interim = ""
       interimSource = ""
+      interimAt = null
       hideFromLens()
       refreshPages()
       renderStatusLens()
@@ -588,6 +731,7 @@ registerMiniapp(async (session) => {
     const t0 = Date.now()
     interim = text
     interimSource = source
+    interimAt = Date.now()
     interimOnLens = true
     onLens = true
     cancelPageTimer()
@@ -620,6 +764,7 @@ registerMiniapp(async (session) => {
     // never shown or stored.
     try {
       unsubscribeTranscription = session.transcription.on((data) => {
+        if (pruneHistory()) pushState()
         lastTranscription = {
           language: normalizeLanguage(data.language),
           text: (data.text ?? "").trim(),
@@ -647,6 +792,7 @@ registerMiniapp(async (session) => {
     }
     // Any source language → target. Mentra auto-detects the source.
     unsubscribeTranslation = session.translation.to(targetLanguage, (data) => {
+      if (pruneHistory()) pushState()
       const text = (data.text ?? "").trim()
       if (!text) return
       lastEventAt = Date.now()
@@ -680,7 +826,10 @@ registerMiniapp(async (session) => {
       clearLensNote()
       if (!data.isFinal) {
         lastEventKind = "interim"
-        if (text === interim && interimOnLens) return
+        if (text === interim && interimOnLens) {
+          interimAt = Date.now()
+          return
+        }
         showInterim(text, source)
         return
       }
@@ -692,7 +841,7 @@ registerMiniapp(async (session) => {
         if (seenUtterances.size > 500) seenUtterances.clear()
         seenUtterances.add(data.utteranceId)
       }
-      const last = history[0]
+      const last = lastItem()
       if (last && last.text === text && Date.now() - last.at < 3000) return
       const item: TranslationItem = {
         id: nextId++,
@@ -702,18 +851,26 @@ registerMiniapp(async (session) => {
         text,
         originalText: data.originalText?.trim() || undefined,
       }
-      history = [item, ...history].slice(0, MAX_HISTORY)
+      if (historyRetentionMin === 0) {
+        // Don't keep: never added to history. Held only briefly as
+        // the ephemeral last translation for the lens display and a
+        // watch long-press re-show, then auto-deleted by prune.
+        ephemeral = item
+        ephemeralExpiresAt = item.at + DONT_KEEP_GRACE_MS
+      } else {
+        history = [item, ...history].slice(0, MAX_HISTORY)
+      }
       currentId = item.id
       translationCount += 1
       interim = ""
       interimSource = ""
+      interimAt = null
       interimOnLens = false
       page = 0
       refreshPages()
       onLens = true
       armPageTimer()
       renderStatusLens()
-      void persistHistory()
       pushState()
     })
   }
@@ -725,6 +882,7 @@ registerMiniapp(async (session) => {
     error = ""
     notice = ""
     hideFromLens()
+    pruneHistory()
     startedAt = Date.now()
     try {
       subscribeTranslation()
@@ -762,8 +920,14 @@ registerMiniapp(async (session) => {
     }
     interim = ""
     interimSource = ""
+    interimAt = null
+    pendingInterim = null
     hideFromLens()
-    void persistHistory()
+    // History itself is kept until its retention expiry (so a watch
+    // long press can still re-show the last translation); anything
+    // already expired — including a "don't keep" translation past
+    // its grace window now it has left the lens — goes now.
+    pruneHistory()
     pushState()
     renderStatusLens()
   }
@@ -771,9 +935,15 @@ registerMiniapp(async (session) => {
   function clearAll(): void {
     stopListening()
     history = []
+    ephemeral = null
+    ephemeralExpiresAt = null
     interim = ""
     interimSource = ""
+    interimAt = null
+    pendingInterim = null
+    lastTranscription = null
     currentId = null
+    hideFromLens()
     pages = []
     page = 0
     error = ""
@@ -782,7 +952,7 @@ registerMiniapp(async (session) => {
     ignoredCount = 0
     lastSourceSeen = ""
     startedAt = null
-    void persistHistory()
+    void purgeLegacyHistory()
     pushState()
     renderStatusLens()
   }
@@ -790,6 +960,12 @@ registerMiniapp(async (session) => {
   // ---- paging -----------------------------------------------------------
 
   function setPage(next: number, pauseExtraSec = MANUAL_PAGE_PAUSE_SEC): void {
+    // An expired translation must not be paged back onto the lens
+    // (pruning it leaves no pages).
+    if (pruneHistory() && pages.length === 0) {
+      pushState()
+      return
+    }
     if (pages.length === 0) return
     manualPageAt = Date.now()
     page = Math.min(Math.max(next, 0), pages.length - 1)
@@ -800,7 +976,10 @@ registerMiniapp(async (session) => {
   }
 
   function showItem(id: number): void {
-    if (!history.some((h) => h.id === id)) return
+    pruneHistory()
+    // History items, plus the ephemeral "don't keep" last translation
+    // while it is still within its brief grace window.
+    if (!history.some((h) => h.id === id) && ephemeral?.id !== id) return
     clearLensNote()
     currentId = id
     interimOnLens = false
@@ -816,6 +995,7 @@ registerMiniapp(async (session) => {
   // ---- Galaxy Watch bezel paging ----------------------------------------
 
   function applyWatchCommand(command: WatchCommand): void {
+    pruneHistory()
     watchCount += 1
     lastWatchCommand = command
     lastWatchAt = Date.now()
@@ -832,11 +1012,16 @@ registerMiniapp(async (session) => {
       return
     }
     if (command === "ai") {
-      // Watch button long press: show the last translation again.
-      const last = history[0]
+      // Watch button long press: show the last translation again,
+      // while it is still held (retention window, or the brief
+      // "don't keep" grace window). Once expired it is gone.
+      const last = lastItem()
       if (last) {
         showItem(last.id)
         watchNote = "showing last translation again"
+      } else if (historyRetentionMin === 0) {
+        watchNote = "no translation kept (Don't keep)"
+        showLensNote("No translation kept")
       } else {
         watchNote = "no translation yet"
         showLensNote("No translation yet")
@@ -905,16 +1090,23 @@ registerMiniapp(async (session) => {
 
   // ---- phone UI commands ------------------------------------------------
 
-  ui.onOpen(() => pushState())
-  ui.on("request-state", () => pushState())
+  ui.onOpen(() => {
+    pruneHistory()
+    pushState()
+  })
+  ui.on("request-state", () => {
+    pruneHistory()
+    pushState()
+  })
   ui.on("start-listening", () => startListening())
   ui.on("stop-listening", () => stopListening())
   ui.on("next-page", () => setPage(page + 1))
   ui.on("prev-page", () => setPage(page - 1))
   ui.on("show-item", ({id}) => showItem(id))
   ui.on("clear-all", () => clearAll())
+  ui.on("clear-history", () => clearHistoryNow())
 
-  ui.on("save-settings", ({targetLanguage: newTarget, hideSec: newHide, lensDensity: newDensity, pace: newPace}) => {
+  ui.on("save-settings", ({targetLanguage: newTarget, hideSec: newHide, lensDensity: newDensity, pace: newPace, historyRetentionMin: newRetention}) => {
     const targetChanged =
       ALLOWED_TARGETS.includes(newTarget) && newTarget !== targetLanguage
     if (ALLOWED_TARGETS.includes(newTarget)) targetLanguage = newTarget
@@ -923,18 +1115,34 @@ registerMiniapp(async (session) => {
       lensDensity = newDensity
     }
     if (newPace === "fast" || newPace === "normal") pace = newPace
+    const retentionChanged =
+      ALLOWED_RETENTION_MIN.includes(newRetention) &&
+      newRetention !== historyRetentionMin
+    if (ALLOWED_RETENTION_MIN.includes(newRetention)) {
+      historyRetentionMin = newRetention
+    }
+    // A shorter retention (or Don't keep) deletes anything now too
+    // old straight away, including a translation still on the lens.
+    pruneHistory()
+    if (retentionChanged && historyRetentionMin === 0) {
+      notice =
+        "Don't keep is on — history cleared; new translations won't be kept."
+    }
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.targetLanguage]: targetLanguage,
         [STORAGE_KEYS.hideSec]: String(hideSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
         [STORAGE_KEYS.pace]: pace,
+        [STORAGE_KEYS.historyRetentionMin]: String(historyRetentionMin),
+        [STORAGE_KEYS.legacyHistory]: "",
       })
       .catch(() => undefined)
     // Re-subscribe immediately if listening and the target changed.
     if (targetChanged && listening) {
       interim = ""
       interimSource = ""
+      interimAt = null
       hideFromLens()
       try {
         subscribeTranslation()
@@ -949,6 +1157,7 @@ registerMiniapp(async (session) => {
   })
 
   ui.on("share-item", ({id}) => {
+    pruneHistory()
     const item = history.find((h) => h.id === id)
     if (!item) return
     void session.system

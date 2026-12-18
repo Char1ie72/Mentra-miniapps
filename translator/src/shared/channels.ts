@@ -27,8 +27,17 @@ export type Pace = "fast" | "normal"
 export interface AppState {
   /** True only while the user has explicitly switched listening on. */
   listening: boolean
-  /** Newest first. Final translations only. */
+  /** Newest first. Final translations only. Memory-only: entries
+   *  (translation + original) auto-delete after historyRetentionMin
+   *  minutes and are never persisted. Empty when retention is 0
+   *  ("don't keep") — the current translation then lives only as a
+   *  brief ephemeral last-translation for the lens/watch re-show. */
   history: TranslationItem[]
+  /** Minutes translations are kept in memory only (0 = don't keep:
+   *  not added to history, deleted shortly after leaving the lens).
+   *  Never persisted as content; only this setting is stored.
+   *  Default 10. */
+  historyRetentionMin: number
   /** Live interim translation of the utterance in progress, or "". */
   interim: string
   interimSource: string
@@ -73,8 +82,11 @@ export interface Channels {
   "request-state": Record<string, never>
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
-  "save-settings": {targetLanguage: string; hideSec: number; lensDensity: LensDensity; pace: Pace}
+  "save-settings": {targetLanguage: string; hideSec: number; lensDensity: LensDensity; pace: Pace; historyRetentionMin: number}
   "clear-all": Record<string, never>
+  /** Clear translations/history (and the ephemeral last translation)
+   *  now, without stopping listening. */
+  "clear-history": Record<string, never>
   "show-item": {id: number}
   "share-item": {id: number}
   "next-page": Record<string, never>

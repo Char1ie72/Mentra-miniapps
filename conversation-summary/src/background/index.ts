@@ -5,10 +5,18 @@
  * local storage, and the Gemini summary request. The phone UI only sends
  * commands and renders the state pushed back over the channel bus.
  *
- * Privacy: the transcript stays on the phone until the user ends the
- * conversation, at which point it is sent to Google's Gemini API using the
- * user's own API key (entered in the phone UI, stored in session.storage,
- * never bundled with the app).
+ * Privacy (v0.3.0): heard words live only in background memory during
+ * the session — never persisted, and never pruned mid-session, however
+ * long the conversation, so the summary can cover all of it. When the
+ * conversation ends (End & summarise) the transcript is sent to
+ * Google's Gemini API using the user's own API key (entered in the
+ * phone UI, stored in session.storage, never bundled with the app),
+ * then auto-deleted after the retention setting (default 10 minutes;
+ * 2 minutes; 0 = don't keep, deleted right after the summary is made,
+ * or on ending without one). An interim summary (watch long press)
+ * never deletes it. The summary itself is kept until cleared, and any
+ * transcript an old version saved is purged on load. Starting a new
+ * session clears the old transcript.
  *
  * Galaxy Watch bezel paging (v0.2.0): the G1 Bezel phone companion posts
  * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
@@ -43,10 +51,19 @@ const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "for
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
 /** Bezel command notifications are debounced so one turn can't skip pages. */
 const BEZEL_DEBOUNCE_MS = 250
+/** Heard words auto-delete this many minutes after the conversation
+ *  ends (never mid-session). 0 = don't keep. */
+const DEFAULT_RETENTION_MIN = 10
+const ALLOWED_RETENTION_MIN = [10, 2, 0]
 const STORAGE_KEYS = {
   apiKey: "geminiApiKey",
   model: "geminiModel",
-  transcript: "lastTranscript",
+  transcriptRetentionMin: "transcriptRetentionMin",
+  // Legacy key from versions that persisted the transcript. Only ever
+  // overwritten with "" now, to purge anything an old version saved.
+  legacyTranscript: "lastTranscript",
+  // Summary history only. There is deliberately no transcript storage
+  // key: heard words are never persisted.
   summary: "lastSummary",
 } as const
 
@@ -162,6 +179,16 @@ registerMiniapp(async (session) => {
   let error = ""
   let apiKey = ""
   let model = DEFAULT_MODEL
+  let transcriptRetentionMin = DEFAULT_RETENTION_MIN
+  /** Auto-delete timer for an ended transcript; null while live. */
+  let transcriptDeleteTimer: ReturnType<typeof setTimeout> | null = null
+  let transcriptDeleteAt: number | null = null
+  /** When the current transcript's session ended, or null while live.
+   *  Retention is measured from here. */
+  let transcriptEndedAt: number | null = null
+  /** Bumped whenever the transcript is cleared/replaced, so a pending
+   *  deletion timer can never delete a newer session's words. */
+  let transcriptGeneration = 0
   let startedAt: number | null = null
   let page = 0
   let summaryPages: string[] = []
@@ -196,6 +223,8 @@ registerMiniapp(async (session) => {
       error,
       hasKey: apiKey.length > 0,
       model,
+      transcriptRetentionMin,
+      transcriptDeleteAt,
       startedAt,
       page,
       pageCount: Math.max(summaryPages.length, 1),
@@ -309,10 +338,12 @@ registerMiniapp(async (session) => {
 
   // ---- persistence ------------------------------------------------------
 
-  async function persistTranscriptAndSummary(): Promise<void> {
+  /** Persist the summary only. Heard words are memory-only; the legacy
+   *  transcript key is overwritten empty on every write. */
+  async function persistSummary(): Promise<void> {
     try {
       await session.storage.setMultiple({
-        [STORAGE_KEYS.transcript]: JSON.stringify(lines),
+        [STORAGE_KEYS.legacyTranscript]: "",
         [STORAGE_KEYS.summary]: summary,
       })
     } catch {
@@ -320,23 +351,83 @@ registerMiniapp(async (session) => {
     }
   }
 
+  function cancelTranscriptDeletion(): void {
+    if (transcriptDeleteTimer !== null) clearTimeout(transcriptDeleteTimer)
+    transcriptDeleteTimer = null
+    transcriptDeleteAt = null
+  }
+
+  /** Clear heard words now. Summary/interim summary are kept, and a
+   *  live session keeps listening (new words accumulate from empty). */
+  function clearTranscript(): void {
+    cancelTranscriptDeletion()
+    transcriptGeneration += 1
+    transcriptEndedAt = null
+    lines = []
+    interim = ""
+    pushState()
+    renderStatusLens()
+  }
+
+  function armTranscriptDeletion(delayMs: number, deleteAt: number): void {
+    cancelTranscriptDeletion()
+    transcriptDeleteAt = deleteAt
+    const generation = transcriptGeneration
+    transcriptDeleteTimer = setTimeout(() => {
+      transcriptDeleteTimer = null
+      transcriptDeleteAt = null
+      // Never delete a newer session's words, and never mid-session.
+      if (generation !== transcriptGeneration) return
+      if (status === "listening" || status === "paused" || status === "summarising") return
+      clearTranscript()
+    }, delayMs)
+  }
+
+  /**
+   * The conversation has ended: start the auto-delete clock. This is
+   * the only place deletion is scheduled, so a long session is never
+   * pruned while it is still going (pausing and interim summaries do
+   * not end it). Retention 0 deletes straight away — after the summary
+   * has been generated, or on ending without one.
+   */
+  function scheduleTranscriptDeletion(): void {
+    transcriptEndedAt = Date.now()
+    if (transcriptRetentionMin === 0) {
+      clearTranscript()
+      return
+    }
+    const deleteAt = transcriptEndedAt + transcriptRetentionMin * 60_000
+    armTranscriptDeletion(deleteAt - Date.now(), deleteAt)
+  }
+
+  /** Retention setting changed: re-apply it to an already-ended
+   *  transcript (measured from when it ended, so shortening can delete
+   *  straight away). A live session is never pruned by a settings save. */
+  function applyRetentionToEndedTranscript(): void {
+    if (transcriptEndedAt === null) return
+    if (transcriptRetentionMin === 0) {
+      clearTranscript()
+      return
+    }
+    const deleteAt = transcriptEndedAt + transcriptRetentionMin * 60_000
+    const remaining = deleteAt - Date.now()
+    if (remaining <= 0) {
+      clearTranscript()
+      return
+    }
+    armTranscriptDeletion(remaining, deleteAt)
+  }
+
   async function hydrate(): Promise<void> {
     try {
       const stored = await session.storage.getAll()
       apiKey = stored[STORAGE_KEYS.apiKey] ?? ""
       model = stored[STORAGE_KEYS.model] || DEFAULT_MODEL
-      const rawTranscript = stored[STORAGE_KEYS.transcript]
-      if (rawTranscript) {
-        const parsed: unknown = JSON.parse(rawTranscript)
-        if (Array.isArray(parsed)) {
-          lines = parsed.filter(
-            (l): l is TranscriptLine =>
-              typeof l === "object" &&
-              l !== null &&
-              typeof (l as TranscriptLine).text === "string",
-          )
-        }
+      const storedRetention = Number(stored[STORAGE_KEYS.transcriptRetentionMin])
+      if (ALLOWED_RETENTION_MIN.includes(storedRetention)) {
+        transcriptRetentionMin = storedRetention
       }
+      // No transcript is restored — heard words are memory-only now.
       summary = stored[STORAGE_KEYS.summary] ?? ""
       if (summary) {
         summaryPages = paginate(summary, 38, 6)
@@ -345,6 +436,11 @@ registerMiniapp(async (session) => {
     } catch {
       // First run / unreadable storage: start clean.
     }
+    lines = []
+    // Purge any transcript an old version saved; never restore it.
+    void session.storage
+      .set(STORAGE_KEYS.legacyTranscript, "")
+      .catch(() => undefined)
     pushState()
     renderStatusLens()
   }
@@ -376,6 +472,11 @@ registerMiniapp(async (session) => {
    *  action — listening never starts or resumes by itself. */
   function startListening(): void {
     if (status === "listening" || status === "summarising" || status === "paused") return
+    // A new session clears the old transcript (and its deletion timer,
+    // so it can never fire into this session).
+    cancelTranscriptDeletion()
+    transcriptGeneration += 1
+    transcriptEndedAt = null
     lines = []
     interim = ""
     summary = ""
@@ -387,6 +488,7 @@ registerMiniapp(async (session) => {
     error = ""
     startedAt = Date.now()
     status = "listening"
+    void persistSummary()
     subscribeTranscription()
     pushState()
     renderStatusLens()
@@ -402,7 +504,8 @@ registerMiniapp(async (session) => {
     stopTranscription()
     hideInterim()
     status = "paused"
-    void persistTranscriptAndSummary()
+    // Pausing does not end the conversation: the transcript stays in
+    // memory only, and no auto-delete clock starts.
     pushState()
     renderStatusLens()
   }
@@ -438,6 +541,10 @@ registerMiniapp(async (session) => {
   async function summarise(interimOnly = false): Promise<void> {
     if (status === "summarising" || interimBusy) return
     if (!interimOnly) {
+      // Ending: stop hearing. Any pending auto-delete from a previous
+      // end is held while this attempt runs, then re-armed from the
+      // conclusion below. Interim summaries never touch deletion.
+      cancelTranscriptDeletion()
       stopTranscription()
       hideInterim()
     }
@@ -449,6 +556,7 @@ registerMiniapp(async (session) => {
       }
       status = "error"
       error = "Nothing was transcribed, so there is nothing to summarise. Check the glasses microphone and try again."
+      scheduleTranscriptDeletion()
       pushState()
       renderStatusLens()
       return
@@ -460,8 +568,11 @@ registerMiniapp(async (session) => {
         return
       }
       status = "error"
-      error = "No Gemini API key saved yet. Paste your free key in Settings below, then tap Summarise again — your transcript is kept."
-      await persistTranscriptAndSummary()
+      error =
+        transcriptRetentionMin === 0
+          ? "No Gemini API key saved yet. Paste your free key in Settings below, then start a new conversation — heard words were cleared on ending (Don't keep)."
+          : "No Gemini API key saved yet. Paste your free key in Settings below, then tap Summarise again before the heard words auto-delete."
+      scheduleTranscriptDeletion()
       pushState()
       renderStatusLens()
       return
@@ -476,7 +587,6 @@ registerMiniapp(async (session) => {
     error = ""
     pushState()
     if (!interimOnly) renderStatusLens()
-    await persistTranscriptAndSummary()
 
     const transcriptText = lines
       .map((l) => `[${new Date(l.at).toLocaleTimeString("en-GB")}] ${l.text}`)
@@ -537,21 +647,31 @@ registerMiniapp(async (session) => {
         summaryPages = paginate(summary, 38, 6)
         page = 0
         status = "done"
-        await persistTranscriptAndSummary()
+        await persistSummary()
+        // Summary made: start the auto-delete clock (retention 0
+        // deletes the heard words right now; the summary is kept).
+        scheduleTranscriptDeletion()
       }
     } catch (err) {
       const message =
         err instanceof Error && err.message === "timeout"
-          ? "Gemini took too long to reply. Your transcript is kept — tap Summarise again."
+          ? "Gemini took too long to reply."
           : err instanceof Error
             ? err.message
-            : "Could not reach Gemini. Check the phone's internet connection, then tap Summarise again."
-      error = message
+            : "Could not reach Gemini. Check the phone's internet connection."
       if (interimOnly) {
+        error = `${message} The conversation is kept — try again.`
         // Session untouched; phone UI shows the error detail.
         showLensFlash("Summary failed — see phone")
       } else {
+        // Ended without a summary: the auto-delete clock still starts
+        // (retention 0 clears the heard words straight away).
+        error =
+          transcriptRetentionMin === 0
+            ? `${message} Heard words were cleared on ending (Don't keep), so start a new conversation to try again.`
+            : `${message} Tap Summarise again before the heard words auto-delete.`
         status = "error"
+        scheduleTranscriptDeletion()
       }
     }
     interimBusy = false
@@ -570,7 +690,7 @@ registerMiniapp(async (session) => {
       detail = bodyText.slice(0, 200)
     }
     if (httpStatus === 429) {
-      return "Gemini free-tier limit reached for now (rate limit). Wait a minute and tap Summarise again — your transcript is kept."
+      return "Gemini free-tier limit reached for now (rate limit). Wait a minute and try again."
     }
     if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403) {
       return `Gemini rejected the request (${httpStatus}). Check your API key in Settings is correct and complete. ${detail}`.trim()
@@ -578,7 +698,7 @@ registerMiniapp(async (session) => {
     if (httpStatus === 404) {
       return `Gemini could not find the model "${model}" (404). Check the model name in Settings — ${DEFAULT_MODEL} is the free default.`
     }
-    return `Gemini error ${httpStatus}. ${detail} Your transcript is kept — tap Summarise again.`.trim()
+    return `Gemini error ${httpStatus}. ${detail}`.trim()
   }
 
   function extractGeminiText(parsed: unknown): string {
@@ -794,17 +914,25 @@ registerMiniapp(async (session) => {
   ui.on("next-page", () => setPage(page + 1))
   ui.on("prev-page", () => setPage(page - 1))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, transcriptRetentionMin: newRetention}) => {
     // An empty key field means "keep the stored key" so reopening Settings
     // and only changing the model never wipes the key.
     if (newKey.trim()) apiKey = newKey.trim()
     model = newModel.trim() || DEFAULT_MODEL
+    if (ALLOWED_RETENTION_MIN.includes(newRetention)) {
+      transcriptRetentionMin = newRetention
+    }
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.apiKey]: apiKey,
         [STORAGE_KEYS.model]: model,
+        [STORAGE_KEYS.transcriptRetentionMin]: String(transcriptRetentionMin),
+        [STORAGE_KEYS.legacyTranscript]: "",
       })
       .catch(() => undefined)
+    // Applies only to an already-ended transcript; a live session's
+    // heard words are never pruned by saving settings.
+    applyRetentionToEndedTranscript()
     if (status === "error" && apiKey) {
       status = summary ? "done" : "idle"
       error = ""
@@ -815,8 +943,13 @@ registerMiniapp(async (session) => {
     renderStatusLens()
   })
 
+  ui.on("clear-transcript", () => clearTranscript())
+
   ui.on("clear-all", () => {
     stopTranscription()
+    cancelTranscriptDeletion()
+    transcriptGeneration += 1
+    transcriptEndedAt = null
     lines = []
     interim = ""
     summary = ""
@@ -828,7 +961,7 @@ registerMiniapp(async (session) => {
     error = ""
     startedAt = null
     status = "idle"
-    void persistTranscriptAndSummary()
+    void persistSummary()
     pushState()
     renderStatusLens()
   })

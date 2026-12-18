@@ -30,9 +30,14 @@
  * press posts G1_AI = ask now (see askNow). Only the open miniapp
  * receives these; dedupe/debounce are shared with bezel paging.
  *
- * Privacy: questions (and recent Q&A context) go to Gemini using the
- * user's key, stored in session.storage, never bundled, never sent
- * back to the UI. Nothing is sent while paused.
+ * Privacy: questions (and recent Q&A context still within its
+ * retention time) go to Gemini using the user's key, stored in
+ * session.storage, never bundled, never sent back to the UI. Q&A
+ * history lives only in memory, auto-deletes after the retention
+ * setting (default 10 minutes; 0 = cleared once each answer has
+ * been shown), and is never persisted; any history an old version
+ * saved is purged on load and never restored. Nothing is sent
+ * while paused.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -59,6 +64,13 @@ const FOLLOWUP_WINDOW_MS = 20_000
 const ARMED_TIMEOUT_MS = 20_000
 /** Past exchanges included as follow-up context. */
 const CONTEXT_EXCHANGES = 4
+/** Q&A history is memory-only and auto-deleted after this many
+ *  minutes (rolling, from when each answer arrived). 0 = don't
+ *  keep: cleared once each answer has been shown on the lens. */
+const DEFAULT_HISTORY_RETENTION_MIN = 10
+const ALLOWED_HISTORY_RETENTION_MIN = [10, 2, 0]
+/** How often expired history is pruned, even while idle/paused. */
+const PRUNE_TICK_MS = 5000
 const WATCH_DEBOUNCE_MS = 250
 const BEZEL_PAUSE_SEC = 30
 const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
@@ -69,7 +81,11 @@ const STORAGE_KEYS = {
   cardShowSec: "cardShowSec",
   lensDensity: "lensDensity",
   wakeWordRequired: "wakeWordRequired",
-  exchanges: "lastExchanges",
+  historyRetentionMin: "historyRetentionMin",
+  // Legacy key from versions that persisted Q&A history. Only ever
+  // overwritten with "" now, to purge anything an old version saved.
+  // There is deliberately no history storage key: Q&A is memory-only.
+  legacyExchanges: "lastExchanges",
 } as const
 
 const PERSONA_PROMPT = `You are Boris, Charlie's personal assistant, answering on his smart glasses lens. Be warm, direct and genuinely helpful, in plain British English. No waffle, no "Great question!", no performative politeness — just help. Have opinions where it helps. Be honest when you don't know or can't do something: you are a lens assistant with no access to Charlie's email, calendar, messages, files or live accounts, so say so plainly if asked for those, and suggest he asks the real Boris in the Muse app.
@@ -171,6 +187,7 @@ registerMiniapp(async (session) => {
   let cardShowSec = DEFAULT_CARD_SHOW_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
   let wakeWordRequired = true
+  let historyRetentionMin = DEFAULT_HISTORY_RETENTION_MIN
   /** Wake phrase heard; collecting the question that follows it. */
   let armed = false
   let armedTimer: ReturnType<typeof setTimeout> | null = null
@@ -216,6 +233,45 @@ registerMiniapp(async (session) => {
     page = Math.min(page, Math.max(answerPages.length - 1, 0))
   }
 
+  /**
+   * Privacy: Q&A history lives only in memory, never in storage.
+   * Rolling auto-delete: exchanges older than the retention setting
+   * are dropped (default 10 minutes from when the answer arrived).
+   * Retention 0 ("don't keep") drops every exchange shortly after
+   * its answer has been shown. The current exchange is deferred
+   * only while it is still on the lens, the brief follow-up window
+   * is open, a follow-up question is being collected, or a
+   * question is in flight — so pruning never pulls an answer off
+   * the lens mid-read, loses follow-up context mid-question, or
+   * breaks an in-flight question; it is dropped on the next prune
+   * after that. Returns true if changed.
+   */
+  function pruneHistory(now = Date.now()): boolean {
+    if (exchanges.length === 0) return false
+    const cutoff = now - historyRetentionMin * 60_000
+    const keepCurrent =
+      answerOnLens ||
+      thinking ||
+      pendingParts.length > 0 ||
+      now < followUpUntil
+    const kept = exchanges.filter((ex) => {
+      if (keepCurrent && ex.id === currentExchangeId) return true
+      if (historyRetentionMin === 0) return false
+      return ex.at >= cutoff
+    })
+    if (kept.length === exchanges.length) return false
+    exchanges = kept
+    if (
+      currentExchangeId !== null &&
+      !exchanges.some((e) => e.id === currentExchangeId)
+    ) {
+      currentExchangeId = null
+      page = 0
+    }
+    refreshAnswerPages()
+    return true
+  }
+
   function wakeState(): AppState["wakeState"] {
     if (!wakeWordRequired) return "off"
     if (armed) return "armed"
@@ -238,6 +294,7 @@ registerMiniapp(async (session) => {
       notice,
       hasKey: apiKey.length > 0,
       model,
+      historyRetentionMin,
       cardShowSec,
       lensDensity,
       answerOnLens,
@@ -363,6 +420,10 @@ registerMiniapp(async (session) => {
           armPageTimer()
         } else {
           answerOnLens = false
+          // The answer has been shown: drop it now if it has expired
+          // (or retention is "don't keep"), unless a follow-up
+          // question is already being collected.
+          pruneHistory()
           // Reading time doesn't eat the follow-up window.
           openFollowUpWindow()
           pushState()
@@ -386,14 +447,12 @@ registerMiniapp(async (session) => {
 
   // ---- persistence ------------------------------------------------------
 
-  async function persistExchanges(): Promise<void> {
-    try {
-      await session.storage.setMultiple({
-        [STORAGE_KEYS.exchanges]: JSON.stringify(exchanges.slice(0, 30)),
-      })
-    } catch {
-      // best-effort
-    }
+  /** Overwrite any Q&A history an old version saved with "". History
+   *  itself is memory-only and is never written to storage. */
+  function purgeLegacyHistory(): void {
+    void session.storage
+      .set(STORAGE_KEYS.legacyExchanges, "")
+      .catch(() => undefined)
   }
 
   async function hydrate(): Promise<void> {
@@ -410,26 +469,21 @@ registerMiniapp(async (session) => {
       if (storedDensity === "comfortable" || storedDensity === "dense" || storedDensity === "maximum") {
         lensDensity = storedDensity
       }
-      const raw = stored[STORAGE_KEYS.exchanges]
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          exchanges = parsed.filter(
-            (e): e is Exchange =>
-              typeof e === "object" &&
-              e !== null &&
-              typeof (e as Exchange).question === "string" &&
-              typeof (e as Exchange).answer === "string",
-          )
-        }
+      const storedRetention = stored[STORAGE_KEYS.historyRetentionMin]
+      if (
+        storedRetention !== undefined &&
+        ALLOWED_HISTORY_RETENTION_MIN.includes(Number(storedRetention))
+      ) {
+        historyRetentionMin = Number(storedRetention)
       }
-      if (exchanges.length > 0) {
-        currentExchangeId = exchanges[0].id
-        nextExchangeId = Math.max(...exchanges.map((e) => e.id)) + 1
-      }
+      // Q&A history is never restored — none is stored any more.
+      // Key and settings above carry over from the old version.
     } catch {
       // start clean
     }
+    exchanges = []
+    currentExchangeId = null
+    purgeLegacyHistory()
     refreshAnswerPages()
     pushState()
     renderStatusLens()
@@ -488,12 +542,15 @@ registerMiniapp(async (session) => {
   }
 
   function openFollowUpWindow(): void {
-    if (!wakeWordRequired) return
+    // Tracked even with the wake word off: the window also bounds
+    // how long the current exchange is deferred from auto-delete
+    // so a follow-up keeps its context (see pruneHistory).
     followUpUntil = Date.now() + FOLLOWUP_WINDOW_MS
     if (followUpTimer !== null) clearTimeout(followUpTimer)
     followUpTimer = setTimeout(() => {
       followUpTimer = null
       followUpUntil = 0
+      pruneHistory()
       pushState()
       if (!answerOnLens && !thinking) renderStatusLens()
     }, FOLLOWUP_WINDOW_MS)
@@ -543,10 +600,15 @@ registerMiniapp(async (session) => {
     error = ""
     notice = ""
     hideAnswerFromLens()
+    pruneHistory()
     startedAt = Date.now()
     unsubscribeTranscription = session.transcription.on((data) => {
+      const pruned = pruneHistory()
       const text = data.text.trim()
-      if (!text) return
+      if (!text) {
+        if (pruned) pushState()
+        return
+      }
       if (data.isFinal) {
         interim = ""
         const accepted = gateFinalLine(text)
@@ -569,6 +631,8 @@ registerMiniapp(async (session) => {
           // Still speaking: hold the question timer.
           cancelQuestionTimer()
           pushState()
+        } else if (pruned) {
+          pushState()
         }
       }
     })
@@ -590,6 +654,23 @@ registerMiniapp(async (session) => {
     closeFollowUpWindow()
     heldWakePrefix = false
     hideAnswerFromLens()
+    pruneHistory()
+    purgeLegacyHistory()
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Clear Q&A history now. Listening, any collected question and
+   *  any in-flight request are left untouched — an answer still on
+   *  its way will show as a new exchange, subject to retention. */
+  function clearHistory(): void {
+    exchanges = []
+    currentExchangeId = null
+    answerPages = []
+    page = 0
+    hideAnswerFromLens()
+    notice = "Q&A history cleared."
+    purgeLegacyHistory()
     pushState()
     renderStatusLens()
   }
@@ -604,7 +685,7 @@ registerMiniapp(async (session) => {
     notice = ""
     requestCount = 0
     startedAt = null
-    void persistExchanges()
+    purgeLegacyHistory()
     pushState()
     renderStatusLens()
   }
@@ -621,6 +702,19 @@ registerMiniapp(async (session) => {
       renderStatusLens()
       return
     }
+    // Prune expired history before building context, so nothing
+    // past its retention time is sent. The current exchange is
+    // still deferred here if its answer is on the lens or the
+    // follow-up window is open, so follow-ups keep context even
+    // on "don't keep". Context is captured before the lens hides
+    // and the window closes; later prunes (tick, clear) cannot
+    // break this in-flight question.
+    pruneHistory()
+    const context = exchanges
+      .slice(0, CONTEXT_EXCHANGES)
+      .reverse()
+      .map((e) => `Charlie: ${e.question}\nBoris: ${e.answer}`)
+      .join("\n\n")
     thinking = true
     error = ""
     notice = ""
@@ -629,12 +723,6 @@ registerMiniapp(async (session) => {
     hideAnswerFromLens()
     pushState()
     renderStatusLens()
-
-    const context = exchanges
-      .slice(0, CONTEXT_EXCHANGES)
-      .reverse()
-      .map((e) => `Charlie: ${e.question}\nBoris: ${e.answer}`)
-      .join("\n\n")
     const now = new Date()
     const prompt =
       PERSONA_PROMPT +
@@ -684,7 +772,10 @@ registerMiniapp(async (session) => {
       page = 0
       refreshAnswerPages()
       showAnswerOnLens()
-      void persistExchanges()
+      // Memory-only: nothing is persisted. Drop anything now past
+      // retention (on "don't keep", everything except the answer
+      // just shown).
+      pruneHistory()
     } catch (err) {
       error =
         err instanceof Error && err.message === "timeout"
@@ -692,12 +783,14 @@ registerMiniapp(async (session) => {
           : err instanceof Error
             ? err.message
             : "Could not reach Gemini. Check the phone's internet connection."
-      // History is kept; the failed question is not added as an exchange.
+      // The failed question is not added as an exchange; history
+      // still within retention (or the follow-up window) is kept.
     } finally {
       thinking = false
       // Brief window to follow up without saying "Hey Boris" again;
       // extended again when the answer leaves the lens.
       if (listening) openFollowUpWindow()
+      pruneHistory()
       pushState()
       renderStatusLens()
       // Speech that arrived while thinking becomes the next question.
@@ -831,11 +924,28 @@ registerMiniapp(async (session) => {
     const now = Date.now()
     if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
     lastWatchCommandAt = now
+    pruneHistory()
     applyWatchCommand(command)
   })
 
+  // Rolling auto-delete tick: runs even while idle or paused, so
+  // expired Q&A is dropped without waiting for the next question.
+  // (History is memory-only, so closing the miniapp discards it
+  // regardless.)
+  setInterval(() => {
+    if (pruneHistory()) {
+      pushState()
+      renderStatusLens()
+    }
+  }, PRUNE_TICK_MS)
+
   function showExchange(id: number): void {
-    if (!exchanges.some((e) => e.id === id)) return
+    pruneHistory()
+    if (!exchanges.some((e) => e.id === id)) {
+      // Expired (or cleared) since the phone UI last saw it.
+      pushState()
+      return
+    }
     currentExchangeId = id
     page = 0
     error = ""
@@ -853,6 +963,7 @@ registerMiniapp(async (session) => {
   }
 
   session.input.onTouch((data) => {
+    pruneHistory()
     recordInput(data.kind)
     if (NEXT_GESTURES.has(data.kind) && answerOnLens) setPage(page + 1)
     else if (PREV_GESTURES.has(data.kind) && answerOnLens) setPage(page - 1)
@@ -860,28 +971,59 @@ registerMiniapp(async (session) => {
   })
 
   session.input.onButtonPress((data) => {
+    pruneHistory()
     recordInput(data.pressType === "long" ? "button_long" : "button_short")
     pushState()
   })
 
   // ---- phone UI commands --------------------------------------------------
 
-  ui.onOpen(() => pushState())
-  ui.on("request-state", () => pushState())
-  ui.on("start-listening", () => startListening())
-  ui.on("stop-listening", () => stopListening())
+  ui.onOpen(() => {
+    pruneHistory()
+    pushState()
+  })
+  ui.on("request-state", () => {
+    pruneHistory()
+    pushState()
+  })
+  ui.on("start-listening", () => {
+    pruneHistory()
+    startListening()
+    pushState()
+  })
+  ui.on("stop-listening", () => {
+    stopListening()
+    pruneHistory()
+    purgeLegacyHistory()
+    pushState()
+    renderStatusLens()
+  })
   ui.on("ask-text", ({question}) => void askBoris(question))
-  ui.on("next-page", () => setPage(page + 1))
-  ui.on("prev-page", () => setPage(page - 1))
+  ui.on("next-page", () => {
+    pruneHistory()
+    setPage(page + 1)
+    pushState()
+  })
+  ui.on("prev-page", () => {
+    pruneHistory()
+    setPage(page - 1)
+    pushState()
+  })
   ui.on("show-exchange", ({id}) => showExchange(id))
 
-  ui.on("save-settings", ({apiKey: newKey, model: newModel, cardShowSec: newCardShow, lensDensity: newDensity, wakeWordRequired: newWake}) => {
+  ui.on("save-settings", ({apiKey: newKey, model: newModel, cardShowSec: newCardShow, lensDensity: newDensity, wakeWordRequired: newWake, historyRetentionMin: newRetention}) => {
     if (newKey.trim()) apiKey = newKey.trim()
     model = newModel.trim() || DEFAULT_MODEL
     if (ALLOWED_CARD_SHOW.includes(newCardShow)) cardShowSec = newCardShow
     if (newDensity === "comfortable" || newDensity === "dense" || newDensity === "maximum") {
       lensDensity = newDensity
     }
+    if (ALLOWED_HISTORY_RETENTION_MIN.includes(newRetention)) {
+      historyRetentionMin = newRetention
+    }
+    // A shorter retention applies straight away (current answer
+    // still deferred while on the lens / in flight, as usual).
+    pruneHistory()
     if (typeof newWake === "boolean" && newWake !== wakeWordRequired) {
       wakeWordRequired = newWake
       disarm()
@@ -898,6 +1040,8 @@ registerMiniapp(async (session) => {
         [STORAGE_KEYS.cardShowSec]: String(cardShowSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
         [STORAGE_KEYS.wakeWordRequired]: wakeWordRequired ? "1" : "0",
+        [STORAGE_KEYS.historyRetentionMin]: String(historyRetentionMin),
+        [STORAGE_KEYS.legacyExchanges]: "",
       })
       .catch(() => undefined)
     if (apiKey && error.startsWith("No Gemini API key")) error = ""
@@ -908,10 +1052,15 @@ registerMiniapp(async (session) => {
   })
 
   ui.on("clear-all", () => clearAll())
+  ui.on("clear-history", () => clearHistory())
 
   ui.on("share-exchange", ({id}) => {
+    pruneHistory()
     const ex = exchanges.find((e) => e.id === id)
-    if (!ex) return
+    if (!ex) {
+      pushState()
+      return
+    }
     void session.system
       .share({title: "Boris Lens", text: `Q: ${ex.question}\nA: ${ex.answer}`})
       .catch(() => undefined)

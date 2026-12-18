@@ -27,8 +27,9 @@ Install (published): https://char1ie72.github.io/Mentra-miniapps/translator/
   press (`G1_AI`) = show the last translation again. Other notifications
   are ignored, never stored.
 - Phone UI: Start/Stop, live interim, translation history (newest first,
-  Show on lens / Share), Settings (target language, seconds per page,
-  density), translation counter, last-input / last-bezel diagnostics.
+  Show on lens / Share), Clear now, Settings (target language, seconds
+  per page, density, pace, keep-translations-for), translation counter,
+  last-input / last-bezel diagnostics.
 - Temple taps are not delivered to miniapps on the G1, so nothing relies
   on them and no tap instructions appear on the lens.
 
@@ -41,8 +42,14 @@ maths to watch — the counter in the phone UI is just a session tally.
 ## Privacy
 
 Speech is transcribed/translated by Mentra's cloud only while listening
-is switched on. This app sends nothing anywhere itself; history (last
-100) is stored on the phone only; sharing is manual only.
+is switched on. This app sends nothing anywhere itself. Translation
+history (translations + originals, last 100) is memory-only, never
+saved, and auto-deletes after the retention setting (default 10
+minutes; 2 minutes, or Don't keep — not added to history, held only
+briefly after leaving the lens for a watch long-press re-show, then
+deleted). Any history saved by an old version is purged on load, and
+Clear now deletes everything held straight away. Sharing is manual
+only.
 
 ## Develop / publish
 

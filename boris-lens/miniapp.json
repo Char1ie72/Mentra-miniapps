@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Say \"Hey Boris\" and ask a question out loud, get a brief answer on your glasses lens. Other conversation is ignored. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer. Watch button tap starts/pauses listening; long press asks now without the wake phrase.",
+  "description": "Say \"Hey Boris\" and ask a question out loud, get a brief answer on your glasses lens. Other conversation is ignored. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer. Watch button tap starts/pauses listening; long press asks now without the wake phrase. Questions and answers are kept in memory only and auto-delete (default 10 minutes).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.1.1"
+  "version": "1.2.0"
 }

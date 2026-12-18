@@ -1,4 +1,4 @@
-import {useEffect, useState, type JSX} from "react"
+import {useEffect, useRef, useState, type JSX} from "react"
 import type {AppState} from "../shared/channels"
 
 const STATUS_LABEL: Record<AppState["status"], string> = {
@@ -14,6 +14,8 @@ export function App(): JSX.Element {
   const [state, setState] = useState<AppState | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState("")
   const [modelInput, setModelInput] = useState("")
+  const [retentionInput, setRetentionInput] = useState(10)
+  const settingsLoaded = useRef(false)
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -21,6 +23,10 @@ export function App(): JSX.Element {
     const unsub = mentra.on("state", (next) => {
       setState(next)
       setModelInput((prev) => prev || next.model)
+      if (!settingsLoaded.current) {
+        settingsLoaded.current = true
+        setRetentionInput(next.transcriptRetentionMin)
+      }
     })
     mentra.send("request-state", {})
     return unsub
@@ -41,7 +47,11 @@ export function App(): JSX.Element {
   const hasTranscript = state.lines.length > 0
 
   const saveSettings = () => {
-    mentra.send("save-settings", {apiKey: apiKeyInput, model: modelInput})
+    mentra.send("save-settings", {
+      apiKey: apiKeyInput,
+      model: modelInput,
+      transcriptRetentionMin: retentionInput,
+    })
     setApiKeyInput("")
     setSettingsSaved(true)
     setTimeout(() => setSettingsSaved(false), 2500)
@@ -50,7 +60,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Conversation Summary</h1>
-      <p className="muted small">v0.2.1 · watch bezel + button</p>
+      <p className="muted small">v0.3.0 · watch bezel + button</p>
       <p className="status">
         {STATUS_LABEL[state.status]}
         {(listening || paused) && state.startedAt
@@ -190,6 +200,31 @@ export function App(): JSX.Element {
       )}
 
       <section>
+        <h2>Heard words</h2>
+        <p className="muted small">
+          Heard words are kept only in memory while you talk — never
+          saved on the phone — so the summary can cover the whole
+          conversation, however long. When you end it they auto-delete{" "}
+          {state.transcriptRetentionMin === 0
+            ? "straight after the summary is made (or on ending without one)"
+            : `${state.transcriptRetentionMin} minutes later`}
+          {state.transcriptDeleteAt
+            ? ` (at ${new Date(state.transcriptDeleteAt).toLocaleTimeString("en-GB")})`
+            : ""}
+          . The summary itself is kept until you clear it.
+        </p>
+        <div className="row">
+          <button
+            type="button"
+            disabled={!hasTranscript && !state.interim}
+            onClick={() => mentra.send("clear-transcript", {})}
+          >
+            Clear heard words now
+          </button>
+        </div>
+      </section>
+
+      <section>
         <h2>Settings</h2>
         <label>
           Gemini API key {state.hasKey ? "(saved on this phone)" : ""}
@@ -214,6 +249,23 @@ export function App(): JSX.Element {
             onChange={(e) => setModelInput(e.target.value)}
           />
         </label>
+        <label>
+          Keep heard words after ending for
+          <select
+            value={retentionInput}
+            onChange={(e) => setRetentionInput(Number(e.target.value))}
+          >
+            <option value={10}>10 minutes, then auto-delete (default)</option>
+            <option value={2}>2 minutes, then auto-delete</option>
+            <option value={0}>Don&apos;t keep — delete after the summary</option>
+          </select>
+        </label>
+        <p className="muted small">
+          The clock starts when you end the conversation (End &amp;
+          summarise), never while you are still talking or paused, and
+          a watch long-press interim summary does not delete anything.
+          Only the summary is kept, until you clear it below.
+        </p>
         <div className="row">
           <button type="button" className="primary" onClick={saveSettings}>
             Save settings
@@ -222,8 +274,10 @@ export function App(): JSX.Element {
         </div>
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. When you end a
-          conversation, the transcript is sent to Google Gemini using your
-          key; nothing is sent while you are still talking.
+          conversation (or long-press the watch button to summarise so
+          far), the transcript is sent to Google Gemini using your key;
+          nothing is sent while you are just talking, and heard words
+          are never saved on the phone.
         </p>
       </section>
 

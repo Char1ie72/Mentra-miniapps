@@ -33,6 +33,14 @@ export interface AppState {
    *  never sent back to the UI layer. */
   hasKey: boolean
   model: string
+  /** Minutes heard words are kept in memory after the conversation
+   *  ends, then auto-deleted. 10 (default), 2, or 0 = don't keep
+   *  (deleted right after the summary is made, or on ending without
+   *  one). Never pruned mid-session. */
+  transcriptRetentionMin: number
+  /** Unix ms when the ended transcript will auto-delete, or null
+   *  while a session is live / nothing is awaiting deletion. */
+  transcriptDeleteAt: number | null
   startedAt: number | null
   page: number
   pageCount: number
@@ -67,8 +75,10 @@ export interface Channels {
   "start-listening": Record<string, never>
   "stop-and-summarise": Record<string, never>
   "summarise-again": Record<string, never>
-  "save-settings": {apiKey: string; model: string}
+  "save-settings": {apiKey: string; model: string; transcriptRetentionMin: number}
   "clear-all": Record<string, never>
+  /** Clear heard words now; the summary/history is kept. */
+  "clear-transcript": Record<string, never>
   "share-summary": Record<string, never>
   "copy-summary": Record<string, never>
   "next-page": Record<string, never>

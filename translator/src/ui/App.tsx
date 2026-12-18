@@ -40,6 +40,7 @@ export function App(): JSX.Element {
   const [hideInput, setHideInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
   const [paceInput, setPaceInput] = useState<Pace>("fast")
+  const [retentionInput, setRetentionInput] = useState(10)
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -52,6 +53,7 @@ export function App(): JSX.Element {
         setHideInput(next.hideSec)
         setDensityInput(next.lensDensity)
         setPaceInput(next.pace)
+        setRetentionInput(next.historyRetentionMin)
       }
     })
     mentra.send("request-state", {})
@@ -75,6 +77,7 @@ export function App(): JSX.Element {
       hideSec: hideInput,
       lensDensity: densityInput,
       pace: paceInput,
+      historyRetentionMin: retentionInput,
     })
     setSettingsSaved(true)
     setTimeout(() => setSettingsSaved(false), 2500)
@@ -83,7 +86,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Translator</h1>
-      <p className="muted small">v1.1.0 · auto-detect · fast HUD · watch bezel + button</p>
+      <p className="muted small">v1.2.0 · auto-detect · fast HUD · watch bezel + button · auto-delete history</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {listening && state.startedAt
@@ -158,6 +161,23 @@ export function App(): JSX.Element {
           ? ""
           : " · notifications not allowed yet — allow them for Translator in Mentra/Android settings, or watch commands can't reach it"}
       </p>
+
+      <p className="muted small">
+        Translations and the original speech are kept in memory only,
+        never saved, and auto-delete after{" "}
+        {state.historyRetentionMin === 0
+          ? "a brief window — Don't keep is on, so they are not added to history at all; the last translation is held only shortly after it leaves the lens so a watch long press can re-show it, then it is deleted"
+          : `${state.historyRetentionMin} minutes`}
+        .
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() => mentra.send("clear-history", {})}
+        >
+          Clear now
+        </button>
+      </div>
 
       {state.interim && (
         <section>
@@ -277,6 +297,17 @@ export function App(): JSX.Element {
             <option value="normal">Normal</option>
           </select>
         </label>
+        <label>
+          Keep translations for
+          <select
+            value={retentionInput}
+            onChange={(e) => setRetentionInput(Number(e.target.value))}
+          >
+            <option value={10}>10 minutes, then auto-delete (default)</option>
+            <option value={2}>2 minutes, then auto-delete</option>
+            <option value={0}>Don&apos;t keep — clear shortly after shown</option>
+          </select>
+        </label>
         <p className="muted small">
           Translations fill the glasses' full 5-line display. If lines get
           cut off on the glasses, step down a density and save.
@@ -290,8 +321,12 @@ export function App(): JSX.Element {
         <p className="muted small">
           While listening, speech is transcribed and translated by
           Mentra's cloud, which detects the source language for you.
-          Nothing is sent while paused, no API key is needed, and the
-          history above is stored only on this phone.
+          Nothing is sent while paused, no API key is needed, and
+          translations plus the original speech are kept in memory
+          only — never saved — and auto-delete after the time above.
+          With Don&apos;t keep they never enter history; the last one
+          is held only briefly after leaving the lens for a watch
+          long-press re-show, then deleted.
         </p>
       </section>
 
@@ -302,7 +337,7 @@ export function App(): JSX.Element {
             className="danger"
             onClick={() => mentra.send("clear-all", {})}
           >
-            Clear translations
+            Clear all &amp; stop listening
           </button>
         </div>
       )}

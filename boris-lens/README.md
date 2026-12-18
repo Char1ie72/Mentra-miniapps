@@ -34,16 +34,26 @@ You can also type a question in the phone UI.
 - Gemini API key (password field, phone-only) and model
   (default `gemini-3.5-flash-lite`).
 - Seconds per answer page (10/15/30/60, default 15).
+- Wake word required (default) or off.
+- Keep questions & answers for: 10 minutes then auto-delete
+  (default), 2 minutes, or don't keep — clear shortly after each
+  answer has been shown.
 - Lens text density (Comfortable/Dense/Maximum, Dense default).
 
-## Privacy
+## Privacy (v1.2.0)
 
-Questions, plus the last few exchanges for follow-up context, are sent
-to Google Gemini using your key. History is stored on the phone only.
-Watch commands arrive as silent notifications from the G1 Bezel
-companion — `G1_SCROLL_DOWN` / `G1_SCROLL_UP` (bezel paging),
-`G1_TOGGLE` (button tap) and `G1_AI` (button long press); other
-notifications are ignored and never stored.
+Questions, plus the last few exchanges still within the retention
+time for follow-up context, are sent to Google Gemini using your
+key. Q&A history is kept in memory only — never saved — and
+auto-deletes after the Settings retention time (default 10
+minutes; 2 minutes or don't-keep options), and can be cleared
+instantly with **Clear Q&A now**. Any history saved by an older
+version is purged on first load and never restored; your API key
+and other settings carry over. Watch commands arrive as silent
+notifications from the G1 Bezel companion — `G1_SCROLL_DOWN` /
+`G1_SCROLL_UP` (bezel paging), `G1_TOGGLE` (button tap) and
+`G1_AI` (button long press); other notifications are ignored and
+never stored.
 
 ## Install
 

@@ -8,6 +8,7 @@ export function App(): JSX.Element {
   const [cardShowInput, setCardShowInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
   const [wakeInput, setWakeInput] = useState(true)
+  const [retentionInput, setRetentionInput] = useState(10)
   const [questionInput, setQuestionInput] = useState("")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
@@ -21,6 +22,7 @@ export function App(): JSX.Element {
         setCardShowInput(next.cardShowSec)
         setDensityInput(next.lensDensity)
         setWakeInput(next.wakeWordRequired)
+        setRetentionInput(next.historyRetentionMin)
       }
     })
     mentra.send("request-state", {})
@@ -45,6 +47,7 @@ export function App(): JSX.Element {
       cardShowSec: cardShowInput,
       lensDensity: densityInput,
       wakeWordRequired: wakeInput,
+      historyRetentionMin: retentionInput,
     })
     setApiKeyInput("")
     setSettingsSaved(true)
@@ -61,7 +64,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Boris Lens</h1>
-      <p className="muted small">v1.1.1 · say "Hey Boris", answer on the lens</p>
+      <p className="muted small">v1.2.0 · say "Hey Boris", answer on the lens</p>
       <p className="status">
         {listening
           ? state.wakeState === "waiting"
@@ -200,6 +203,23 @@ export function App(): JSX.Element {
       )}
 
       <section>
+        <h2>Privacy</h2>
+        <p className="muted small">
+          Questions &amp; answers are kept in memory only — never
+          saved — and auto-delete{" "}
+          {state.historyRetentionMin === 0
+            ? "shortly after each answer has been shown"
+            : `after ${state.historyRetentionMin} minutes`}
+          . Follow-ups only use exchanges still within that time.
+        </p>
+        <div className="row">
+          <button type="button" onClick={() => mentra.send("clear-history", {})}>
+            Clear Q&amp;A now
+          </button>
+        </div>
+      </section>
+
+      <section>
         <h2>Settings</h2>
         <label>
           Gemini API key {state.hasKey ? "(saved on this phone)" : ""}
@@ -232,6 +252,14 @@ export function App(): JSX.Element {
           </select>
         </label>
         <label>
+          Keep questions &amp; answers for
+          <select value={retentionInput} onChange={(e) => setRetentionInput(Number(e.target.value))}>
+            <option value={10}>10 minutes, then auto-delete (default)</option>
+            <option value={2}>2 minutes, then auto-delete</option>
+            <option value={0}>Don&apos;t keep — clear shortly after each answer</option>
+          </select>
+        </label>
+        <label>
           Lens text density
           <select value={densityInput} onChange={(e) => setDensityInput(e.target.value as LensDensity)}>
             <option value="comfortable">Comfortable — ~32 words/page</option>
@@ -247,18 +275,11 @@ export function App(): JSX.Element {
         </div>
         <p className="muted small">
           Get a free key at aistudio.google.com/apikey. Each question is
-          one Gemini request, sent with the last few exchanges for
-          follow-up context. Nothing is sent while paused.
+          one Gemini request, sent with the last few exchanges still
+          within the retention time above, for follow-up context.
+          Nothing is sent while paused.
         </p>
       </section>
-
-      {state.exchanges.length > 0 && (
-        <div className="row">
-          <button type="button" className="danger" onClick={() => mentra.send("clear-all", {})}>
-            Clear history
-          </button>
-        </div>
-      )}
     </div>
   )
 }
