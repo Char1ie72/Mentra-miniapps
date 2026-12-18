@@ -20,6 +20,10 @@ export interface TranslationItem {
 /** How much translation text is packed onto each lens page (wrap width). */
 export type LensDensity = "comfortable" | "dense" | "maximum"
 
+/** Fast: interim words follow to the newest page, lens renders before
+ *  phone state, unproven interims buffer for evidence. Normal: v1.0.x. */
+export type Pace = "fast" | "normal"
+
 export interface AppState {
   /** True only while the user has explicitly switched listening on. */
   listening: boolean
@@ -36,6 +40,11 @@ export interface AppState {
   /** Seconds a finished translation page stays on the lens. */
   hideSec: number
   lensDensity: LensDensity
+  pace: Pace
+  /** Diagnostic: last translation event time/kind and lens render ms. */
+  lastEventAt: number | null
+  lastEventKind: string
+  lastRenderMs: number | null
   /** True while a translation is showing on the lens. */
   onLens: boolean
   /** Final translations received this session. */
@@ -64,7 +73,7 @@ export interface Channels {
   "request-state": Record<string, never>
   "start-listening": Record<string, never>
   "stop-listening": Record<string, never>
-  "save-settings": {targetLanguage: string; hideSec: number; lensDensity: LensDensity}
+  "save-settings": {targetLanguage: string; hideSec: number; lensDensity: LensDensity; pace: Pace}
   "clear-all": Record<string, never>
   "show-item": {id: number}
   "share-item": {id: number}

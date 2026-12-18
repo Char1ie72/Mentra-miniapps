@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type JSX} from "react"
-import type {AppState, LensDensity} from "../shared/channels"
+import type {AppState, LensDensity, Pace} from "../shared/channels"
 
 const TARGET_OPTIONS: Array<{code: string; label: string}> = [
   {code: "en-US", label: "English"},
@@ -39,6 +39,7 @@ export function App(): JSX.Element {
   const [targetInput, setTargetInput] = useState("en-US")
   const [hideInput, setHideInput] = useState(15)
   const [densityInput, setDensityInput] = useState<LensDensity>("dense")
+  const [paceInput, setPaceInput] = useState<Pace>("fast")
   const [settingsSaved, setSettingsSaved] = useState(false)
   const settingsLoaded = useRef(false)
 
@@ -50,6 +51,7 @@ export function App(): JSX.Element {
         setTargetInput(next.targetLanguage)
         setHideInput(next.hideSec)
         setDensityInput(next.lensDensity)
+        setPaceInput(next.pace)
       }
     })
     mentra.send("request-state", {})
@@ -72,6 +74,7 @@ export function App(): JSX.Element {
       targetLanguage: targetInput,
       hideSec: hideInput,
       lensDensity: densityInput,
+      pace: paceInput,
     })
     setSettingsSaved(true)
     setTimeout(() => setSettingsSaved(false), 2500)
@@ -80,7 +83,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Translator</h1>
-      <p className="muted small">v1.0.2 · auto-detect · watch bezel + button</p>
+      <p className="muted small">v1.1.0 · auto-detect · fast HUD · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {listening && state.startedAt
@@ -136,6 +139,11 @@ export function App(): JSX.Element {
         {state.lastSourceSeen
           ? ` · Mentra last reported source "${state.lastSourceSeen}"`
           : " · Mentra has not reported a source language yet"}
+      </p>
+      <p className="muted small">
+        Last translation event: {state.lastEventAt
+          ? `${state.lastEventKind} at ${new Date(state.lastEventAt).toLocaleTimeString("en-GB")}${state.lastRenderMs !== null ? ` · lens update ${state.lastRenderMs}ms` : ""}`
+          : "none yet"}
       </p>
       <p className="muted small">
         Last glasses input: {state.lastInput
@@ -257,6 +265,16 @@ export function App(): JSX.Element {
             <option value="comfortable">Comfortable — ~32 words/page</option>
             <option value="dense">Dense — ~38 words/page (default)</option>
             <option value="maximum">Maximum — ~43 words/page</option>
+          </select>
+        </label>
+        <label>
+          Pace
+          <select
+            value={paceInput}
+            onChange={(e) => setPaceInput(e.target.value as Pace)}
+          >
+            <option value="fast">Fast — words appear as they are translated (default)</option>
+            <option value="normal">Normal</option>
           </select>
         </label>
         <p className="muted small">

@@ -38,6 +38,7 @@ import type {
   AppState,
   Channels,
   LensDensity,
+  Pace,
   TranslationItem,
 } from "../shared/channels"
 
@@ -56,6 +57,12 @@ const DENSITY_WIDTHS: Record<LensDensity, number> = {
   maximum: 52,
 }
 const DEFAULT_DENSITY: LensDensity = "dense"
+const DEFAULT_PACE: Pace = "fast"
+/** Fast pace: phone-UI state pushes during interim speech are throttled
+ *  so serialising history never delays the lens render. */
+const INTERIM_PUSH_THROTTLE_MS = 400
+/** How long an unproven interim waits for transcription evidence. */
+const PENDING_INTERIM_MS = 4000
 const LENS_LINES_PER_PAGE = 5
 const WATCH_DEBOUNCE_MS = 250
 const BEZEL_PAUSE_SEC = 30
@@ -68,6 +75,7 @@ const STORAGE_KEYS = {
   targetLanguage: "targetLanguage",
   hideSec: "hideSec",
   lensDensity: "lensDensity",
+  pace: "pace",
   history: "lastHistory",
 } as const
 
@@ -214,6 +222,7 @@ registerMiniapp(async (session) => {
   let targetLanguage = DEFAULT_TARGET
   let hideSec = DEFAULT_HIDE_SEC
   let lensDensity: LensDensity = DEFAULT_DENSITY
+  let pace: Pace = DEFAULT_PACE
   let onLens = false
   /** True while the on-lens text is a live interim (no auto-hide yet). */
   let interimOnLens = false
@@ -243,6 +252,18 @@ registerMiniapp(async (session) => {
   let nextId = 1
   /** Utterance ids already recorded as final, to dedupe redelivery. */
   const seenUtterances = new Set<string>()
+  /** Source already proven non-target for an utterance: later interims
+   *  of the same utterance skip the full gate (fast path). */
+  const provenSource = new Map<string, string>()
+  /** Latest interim held back only for lack of language evidence;
+   *  re-checked the moment a transcription event lands. */
+  let pendingInterim: {text: string; rawSource: string; originalText?: string; utteranceId?: string; at: number} | null = null
+  let lastEventAt: number | null = null
+  let lastEventKind = ""
+  let lastRenderMs: number | null = null
+  let lastInterimPushAt = 0
+  let lastRenderedKey = ""
+  let manualPageAt = 0
 
   function currentItem(): TranslationItem | null {
     return history.find((h) => h.id === currentId) ?? null
@@ -288,6 +309,10 @@ registerMiniapp(async (session) => {
       targetLanguage,
       hideSec,
       lensDensity,
+      pace,
+      lastEventAt,
+      lastEventKind,
+      lastRenderMs,
       onLens,
       translationCount,
       ignoredCount,
@@ -317,6 +342,9 @@ registerMiniapp(async (session) => {
   }
 
   function renderLens(title: string, body: string): void {
+    const key = `T:${title}\n${body}`
+    if (key === lastRenderedKey) return
+    lastRenderedKey = key
     const {w, h} = canvas()
     const titleH = Math.round(h * 0.18)
     void session.display.render([
@@ -332,6 +360,9 @@ registerMiniapp(async (session) => {
   }
 
   function renderLensFull(text: string): void {
+    const key = `F:${text}`
+    if (key === lastRenderedKey) return
+    lastRenderedKey = key
     const {w, h} = canvas()
     void session.display.render([
       {
@@ -458,6 +489,8 @@ registerMiniapp(async (session) => {
       ) {
         lensDensity = storedDensity
       }
+      const storedPace = stored[STORAGE_KEYS.pace]
+      if (storedPace === "fast" || storedPace === "normal") pace = storedPace
       const rawHistory = stored[STORAGE_KEYS.history]
       if (rawHistory) {
         const parsed: unknown = JSON.parse(rawHistory)
@@ -545,7 +578,32 @@ registerMiniapp(async (session) => {
       refreshPages()
       renderStatusLens()
     }
-    pushState()
+    if (Date.now() - lastInterimPushAt >= INTERIM_PUSH_THROTTLE_MS) {
+      lastInterimPushAt = Date.now()
+      pushState()
+    }
+  }
+
+  function showInterim(text: string, source: string): void {
+    const t0 = Date.now()
+    interim = text
+    interimSource = source
+    interimOnLens = true
+    onLens = true
+    cancelPageTimer()
+    refreshPages()
+    // Fast pace follows the newest words: jump to the last page as the
+    // interim grows, unless the user just paged manually with the bezel.
+    if (pace === "fast" && Date.now() - manualPageAt > 10000) {
+      page = Math.max(pages.length - 1, 0)
+    }
+    // Lens first, phone UI after (throttled): the HUD is the product.
+    renderStatusLens()
+    lastRenderMs = Date.now() - t0
+    if (pace !== "fast" || Date.now() - lastInterimPushAt >= INTERIM_PUSH_THROTTLE_MS) {
+      lastInterimPushAt = Date.now()
+      pushState()
+    }
   }
 
   function subscribeTranslation(): void {
@@ -567,6 +625,22 @@ registerMiniapp(async (session) => {
           text: (data.text ?? "").trim(),
           at: Date.now(),
         }
+        // An interim held only for lack of evidence may be provable now:
+        // show it immediately instead of waiting for the next event.
+        if (pendingInterim && Date.now() - pendingInterim.at < PENDING_INTERIM_MS) {
+          const pending = pendingInterim
+          const source = genuineSource(pending.rawSource, pending.text, pending.originalText)
+          if (source !== null) {
+            pendingInterim = null
+            lastEventKind = "interim (buffered, shown on evidence)"
+            showInterim(pending.text, source)
+          } else if (lastTranscription.language) {
+            // Evidence arrived and it is target-language speech: drop it.
+            pendingInterim = null
+          }
+        } else if (pendingInterim) {
+          pendingInterim = null
+        }
       })
     } catch {
       unsubscribeTranscription = null
@@ -575,32 +649,43 @@ registerMiniapp(async (session) => {
     unsubscribeTranslation = session.translation.to(targetLanguage, (data) => {
       const text = (data.text ?? "").trim()
       if (!text) return
+      lastEventAt = Date.now()
       lastSourceSeen = data.sourceLanguage ?? ""
-      const source = genuineSource(
-        data.sourceLanguage ?? "",
-        text,
-        data.originalText,
-      )
+      // Fast path: this utterance already proved non-target.
+      const cached = data.utteranceId ? provenSource.get(data.utteranceId) : undefined
+      const source = cached !== undefined
+        ? cached
+        : genuineSource(data.sourceLanguage ?? "", text, data.originalText)
       // Speech already in the target language shows nothing.
       if (source === null) {
+        lastEventKind = data.isFinal ? "final ignored (target language)" : "interim held/ignored"
+        if (!data.isFinal && pace === "fast") {
+          // Might just lack evidence yet: buffer briefly and re-check
+          // when the transcription event lands (see above). Fail-closed
+          // is unchanged — nothing shows until proven non-target.
+          pendingInterim = {
+            text,
+            rawSource: data.sourceLanguage ?? "",
+            originalText: data.originalText,
+            utteranceId: data.utteranceId,
+            at: Date.now(),
+          }
+        }
         ignoreEvent()
         return
       }
+      if (data.utteranceId) provenSource.set(data.utteranceId, source)
+      pendingInterim = null
       error = ""
       clearLensNote()
       if (!data.isFinal) {
-        interim = text
-        interimSource = source
-        interimOnLens = true
-        onLens = true
-        cancelPageTimer()
-        // Keep the reader on the page they are on if they bezel-paged;
-        // otherwise follow the newest text from page 1.
-        refreshPages()
-        pushState()
-        renderStatusLens()
+        lastEventKind = "interim"
+        if (text === interim && interimOnLens) return
+        showInterim(text, source)
         return
       }
+      lastEventKind = "final"
+      if (data.utteranceId) provenSource.delete(data.utteranceId)
       // Final: record once per utterance.
       if (data.utteranceId) {
         if (seenUtterances.has(data.utteranceId)) return
@@ -627,9 +712,9 @@ registerMiniapp(async (session) => {
       refreshPages()
       onLens = true
       armPageTimer()
+      renderStatusLens()
       void persistHistory()
       pushState()
-      renderStatusLens()
     })
   }
 
@@ -706,6 +791,7 @@ registerMiniapp(async (session) => {
 
   function setPage(next: number, pauseExtraSec = MANUAL_PAGE_PAUSE_SEC): void {
     if (pages.length === 0) return
+    manualPageAt = Date.now()
     page = Math.min(Math.max(next, 0), pages.length - 1)
     onLens = true
     if (!interimOnLens) armPageTimer(pauseExtraSec)
@@ -828,7 +914,7 @@ registerMiniapp(async (session) => {
   ui.on("show-item", ({id}) => showItem(id))
   ui.on("clear-all", () => clearAll())
 
-  ui.on("save-settings", ({targetLanguage: newTarget, hideSec: newHide, lensDensity: newDensity}) => {
+  ui.on("save-settings", ({targetLanguage: newTarget, hideSec: newHide, lensDensity: newDensity, pace: newPace}) => {
     const targetChanged =
       ALLOWED_TARGETS.includes(newTarget) && newTarget !== targetLanguage
     if (ALLOWED_TARGETS.includes(newTarget)) targetLanguage = newTarget
@@ -836,11 +922,13 @@ registerMiniapp(async (session) => {
     if (newDensity === "comfortable" || newDensity === "dense" || newDensity === "maximum") {
       lensDensity = newDensity
     }
+    if (newPace === "fast" || newPace === "normal") pace = newPace
     void session.storage
       .setMultiple({
         [STORAGE_KEYS.targetLanguage]: targetLanguage,
         [STORAGE_KEYS.hideSec]: String(hideSec),
         [STORAGE_KEYS.lensDensity]: lensDensity,
+        [STORAGE_KEYS.pace]: pace,
       })
       .catch(() => undefined)
     // Re-subscribe immediately if listening and the target changed.
