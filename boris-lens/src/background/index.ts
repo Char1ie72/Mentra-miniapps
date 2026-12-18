@@ -25,6 +25,10 @@
  * back to a listening indicator. Galaxy Watch bezel turns pages via
  * the G1 Bezel companion's G1_SCROLL_DOWN / G1_SCROLL_UP silent
  * notifications — other notifications are ignored, never stored.
+ * Watch button (same bridge): a tap posts G1_TOGGLE = start/pause
+ * listening (wake-word gating still applies while listening); a long
+ * press posts G1_AI = ask now (see askNow). Only the open miniapp
+ * receives these; dedupe/debounce are shared with bezel paging.
  *
  * Privacy: questions (and recent Q&A context) go to Gemini using the
  * user's key, stored in session.storage, never bundled, never sent
@@ -55,7 +59,7 @@ const FOLLOWUP_WINDOW_MS = 20_000
 const ARMED_TIMEOUT_MS = 20_000
 /** Past exchanges included as follow-up context. */
 const CONTEXT_EXCHANGES = 4
-const BEZEL_DEBOUNCE_MS = 250
+const WATCH_DEBOUNCE_MS = 250
 const BEZEL_PAUSE_SEC = 30
 const NEXT_GESTURES = new Set(["swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
@@ -140,10 +144,12 @@ function stripWakeName(text: string): string {
   return matchWakePhrase(text) ?? text.trim()
 }
 
-type BezelCommand = "next" | "prev" | "top"
+type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
 
-function matchBezelCommand(title: string, content: string): BezelCommand | null {
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -184,12 +190,12 @@ registerMiniapp(async (session) => {
   let unsubscribeTranscription: (() => void) | null = null
   let lastInput: string | null = null
   let lastInputAt: number | null = null
-  let lastBezelCommand: BezelCommand | null = null
-  let lastBezelAt: number | null = null
-  let bezelCount = 0
-  let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
   const seenNotificationIds = new Set<string>()
-  let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   let nextExchangeId = 1
 
   function pendingQuestion(): string {
@@ -241,10 +247,10 @@ registerMiniapp(async (session) => {
       pageCount: Math.max(answerPages.length, 1),
       lastInput,
       lastInputAt,
-      lastBezelCommand,
-      lastBezelAt,
-      bezelCount,
-      bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -294,7 +300,7 @@ registerMiniapp(async (session) => {
    * transcript of the question.
    */
   function renderStatusLens(): void {
-    const header = `Boris Lens · ${listening ? "listening" : "paused"}`
+    const header = `Boris Lens · ${listening ? "Listening" : "Paused"}`
     if (error) {
       renderLens(header, error)
       return
@@ -319,7 +325,7 @@ registerMiniapp(async (session) => {
       return
     }
     if (!listening) {
-      renderLens(header, "○ paused")
+      renderLens(header, "○ Paused")
       return
     }
     const ws = wakeState()
@@ -328,8 +334,8 @@ registerMiniapp(async (session) => {
       ws === "waiting"
         ? '○ Say "Hey Boris"'
         : ws === "followup"
-          ? "● listening — follow-up?"
-          : "● listening — ask away",
+          ? "● Listening — follow-up?"
+          : "● Listening — ask away",
     )
   }
 
@@ -744,24 +750,78 @@ registerMiniapp(async (session) => {
     renderStatusLens()
   }
 
-  function applyBezelCommand(command: BezelCommand): void {
-    bezelCount += 1
-    lastBezelCommand = command
-    lastBezelAt = Date.now()
+  /**
+   * Watch long press (G1_AI) — ask now:
+   *  - a question is already collected: send it immediately instead of
+   *    waiting out the speech pause;
+   *  - otherwise open the ask window now: start listening if paused,
+   *    hide any answer, and treat the next speech as the question with
+   *    no wake phrase (armed + follow-up window, ~20s to speak);
+   *  - while thinking: no-op, the lens already says so.
+   * Returns the diagnostic note for the phone UI.
+   */
+  function askNow(): string {
+    if (thinking) {
+      renderStatusLens()
+      return "already thinking"
+    }
+    const pending = stripWakeName(pendingQuestion())
+    if (listening && pending) {
+      cancelQuestionTimer()
+      pendingParts = []
+      interim = ""
+      void askBoris(pending)
+      return "answering the collected question now"
+    }
+    const wasListening = listening
+    if (!listening) startListening()
+    hideAnswerFromLens()
+    error = ""
+    arm()
+    openFollowUpWindow()
+    pushState()
+    renderStatusLens()
+    return wasListening
+      ? "ask now — next speech needs no wake phrase"
+      : "started listening — ask now, no wake phrase needed"
+  }
+
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    if (command === "toggle") {
+      // Watch button tap: start/pause listening. Starting does NOT arm
+      // the wake gate — "Hey Boris" is still required while listening.
+      if (listening) {
+        stopListening()
+        watchNote = "paused listening"
+      } else {
+        startListening()
+        watchNote = "started listening"
+      }
+      pushState()
+      return
+    }
+    if (command === "ai") {
+      watchNote = askNow()
+      pushState()
+      return
+    }
     if (!answerOnLens || answerPages.length === 0 || error || thinking) {
-      bezelNote = thinking ? "thinking" : error ? "answer hidden by error" : "no answer on lens"
+      watchNote = thinking ? "thinking" : error ? "answer hidden by error" : "no answer on lens"
       pushState()
       return
     }
     const target = command === "next" ? page + 1 : command === "prev" ? page - 1 : 0
     const pauseExtraSec = Math.max(0, BEZEL_PAUSE_SEC - cardShowSec)
     setPage(target, pauseExtraSec)
-    bezelNote = `page ${page + 1}/${answerPages.length}`
+    watchNote = `page ${page + 1}/${answerPages.length}`
     pushState()
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    const command = matchWatchCommand(data.title ?? "", data.content ?? "")
     if (!command) return
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) return
     if (data.notificationId) {
@@ -769,9 +829,9 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
+    lastWatchCommandAt = now
+    applyWatchCommand(command)
   })
 
   function showExchange(id: number): void {

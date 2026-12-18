@@ -22,7 +22,10 @@
  * Galaxy Watch bezel paging: same proven bridge as Context Lens — the
  * G1 Bezel phone companion posts silent notifications titled
  * G1_SCROLL_DOWN / G1_SCROLL_UP (and G1_SCROLL_TOP); only those titles
- * are acted on, everything else is ignored and never stored.
+ * are acted on, everything else is ignored and never stored. Watch
+ * button (same bridge): a tap posts G1_TOGGLE = start/pause listening;
+ * a long press posts G1_AI = show the last translation again. Only the
+ * open miniapp receives these; dedupe/debounce are shared with paging.
  *
  * Privacy: speech is transcribed/translated by Mentra's cloud only
  * while listening is on. Nothing is sent anywhere by this app itself;
@@ -54,7 +57,7 @@ const DENSITY_WIDTHS: Record<LensDensity, number> = {
 }
 const DEFAULT_DENSITY: LensDensity = "dense"
 const LENS_LINES_PER_PAGE = 5
-const BEZEL_DEBOUNCE_MS = 250
+const WATCH_DEBOUNCE_MS = 250
 const BEZEL_PAUSE_SEC = 30
 const MANUAL_PAGE_PAUSE_SEC = 15
 /** Cap stored history so storage stays small. */
@@ -187,10 +190,12 @@ function paginate(text: string, width: number, linesPerPage: number): string[] {
   return pages.length > 0 ? pages : [""]
 }
 
-type BezelCommand = "next" | "prev" | "top"
+type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
 
-function matchBezelCommand(title: string, content: string): BezelCommand | null {
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -226,12 +231,15 @@ registerMiniapp(async (session) => {
   let lastSourceSeen = ""
   let lastInput: string | null = null
   let lastInputAt: number | null = null
-  let lastBezelCommand: BezelCommand | null = null
-  let lastBezelAt: number | null = null
-  let bezelCount = 0
-  let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens note (e.g. "No translation yet"), then status returns. */
+  let lensNote = ""
+  let lensNoteTimer: ReturnType<typeof setTimeout> | null = null
   const seenNotificationIds = new Set<string>()
-  let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   let nextId = 1
   /** Utterance ids already recorded as final, to dedupe redelivery. */
   const seenUtterances = new Set<string>()
@@ -289,10 +297,10 @@ registerMiniapp(async (session) => {
       pageCount: Math.max(pages.length, 1),
       lastInput,
       lastInputAt,
-      lastBezelCommand,
-      lastBezelAt,
-      bezelCount,
-      bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -336,8 +344,31 @@ registerMiniapp(async (session) => {
     ])
   }
 
+  function clearLensNote(): void {
+    lensNote = ""
+    if (lensNoteTimer !== null) {
+      clearTimeout(lensNoteTimer)
+      lensNoteTimer = null
+    }
+  }
+
+  function showLensNote(text: string): void {
+    lensNote = text
+    if (lensNoteTimer !== null) clearTimeout(lensNoteTimer)
+    lensNoteTimer = setTimeout(() => {
+      lensNoteTimer = null
+      lensNote = ""
+      renderStatusLens()
+    }, 2500)
+    renderStatusLens()
+  }
+
   function renderStatusLens(): void {
     const header = `Translator · ${listening ? "listening" : "paused"}`
+    if (lensNote) {
+      renderLens(header, lensNote)
+      return
+    }
     if (error) {
       renderLens(header, error)
       return
@@ -556,6 +587,7 @@ registerMiniapp(async (session) => {
         return
       }
       error = ""
+      clearLensNote()
       if (!data.isFinal) {
         interim = text
         interimSource = source
@@ -603,6 +635,7 @@ registerMiniapp(async (session) => {
 
   function startListening(): void {
     if (listening) return
+    clearLensNote()
     listening = true
     error = ""
     notice = ""
@@ -621,6 +654,7 @@ registerMiniapp(async (session) => {
 
   function stopListening(): void {
     if (!listening) return
+    clearLensNote()
     listening = false
     if (unsubscribeTranslation) {
       unsubscribeTranslation()
@@ -681,6 +715,7 @@ registerMiniapp(async (session) => {
 
   function showItem(id: number): void {
     if (!history.some((h) => h.id === id)) return
+    clearLensNote()
     currentId = id
     interimOnLens = false
     page = 0
@@ -694,24 +729,49 @@ registerMiniapp(async (session) => {
 
   // ---- Galaxy Watch bezel paging ----------------------------------------
 
-  function applyBezelCommand(command: BezelCommand): void {
-    bezelCount += 1
-    lastBezelCommand = command
-    lastBezelAt = Date.now()
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    if (command === "toggle") {
+      // Watch button tap: start/pause listening, same as phone Start/Stop.
+      if (listening) {
+        stopListening()
+        watchNote = "paused listening"
+      } else {
+        startListening()
+        watchNote = listening ? "started listening" : "could not start listening"
+      }
+      pushState()
+      return
+    }
+    if (command === "ai") {
+      // Watch button long press: show the last translation again.
+      const last = history[0]
+      if (last) {
+        showItem(last.id)
+        watchNote = "showing last translation again"
+      } else {
+        watchNote = "no translation yet"
+        showLensNote("No translation yet")
+      }
+      pushState()
+      return
+    }
     if (!onLens || pages.length === 0 || error) {
-      bezelNote = error ? "translation hidden by error" : "no translation on lens"
+      watchNote = error ? "translation hidden by error" : "no translation on lens"
       pushState()
       return
     }
     const target = command === "next" ? page + 1 : command === "prev" ? page - 1 : 0
     const pauseExtraSec = Math.max(0, BEZEL_PAUSE_SEC - hideSec)
     setPage(target, pauseExtraSec)
-    bezelNote = `page ${page + 1}/${pages.length}`
+    watchNote = `page ${page + 1}/${pages.length}`
     pushState()
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    const command = matchWatchCommand(data.title ?? "", data.content ?? "")
     if (!command) return
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) return
     if (data.notificationId) {
@@ -719,9 +779,9 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
+    lastWatchCommandAt = now
+    applyWatchCommand(command)
   })
 
   // ---- glasses input (diagnostic only; not relied on) -------------------

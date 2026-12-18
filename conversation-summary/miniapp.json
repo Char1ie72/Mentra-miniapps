@@ -1,13 +1,13 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Listens to a conversation on your glasses and gives an AI overview at the end (summary, key points, decisions, action items). Turn your Galaxy Watch bezel to page through the summary. Uses your own free Gemini API key.",
+  "description": "Listens to a conversation on your glasses and gives an AI overview (summary, key points, decisions, action items). Watch button tap starts/pauses/resumes (never ends it), long press summarises so far, bezel pages the summary. Uses your own free Gemini API key.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
   },
   "hardwareRequirements": [
     {
-      "description": "Shows listening status, live captions and the summary on the lens.",
+      "description": "Shows listening/paused status and the summary on the lens (never the transcript).",
       "level": "REQUIRED",
       "type": "DISPLAY"
     },
@@ -17,7 +17,7 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Optional glasses input if Mentra delivers it; controls are phone-based (Start listening, End & summarise) and summary paging is by Galaxy Watch bezel.",
+      "description": "Optional glasses input if Mentra delivers it; controls are phone- and watch-based (watch button tap = start/pause, long press = summarise so far, bezel = page).",
       "level": "OPTIONAL",
       "type": "BUTTON"
     }
@@ -33,12 +33,12 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through the summary on the lens from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "description": "Receives Galaxy Watch commands, which the G1 Bezel phone app sends as silent notifications: G1_SCROLL_DOWN / G1_SCROLL_UP bezel page turns, G1_TOGGLE (watch button tap, start/pause) and G1_AI (watch button long press, summarise so far), so you can start/pause/resume and summarise so far and page from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
       "required": false,
       "type": "READ_NOTIFICATIONS"
     }
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "0.2.0"
+  "version": "0.2.1"
 }

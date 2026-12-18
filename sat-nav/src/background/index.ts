@@ -8,6 +8,13 @@
  * instructions ever appear on the lens; the Galaxy Watch bezel (via the
  * G1 Bezel companion's G1_SCROLL_* notifications) previews the next /
  * previous turn and auto-returns to the current one after 10 s.
+ * Watch button (same bridge): a tap posts G1_TOGGLE = start/stop
+ * navigation, but ONLY when a route is already planned on the phone —
+ * it never starts a search or destination entry from the watch (no
+ * route = lens note "Set destination on phone"). A long press posts
+ * G1_AI = repeat the current instruction (clears any bezel preview).
+ * Only the open miniapp receives these; dedupe/debounce are shared
+ * with bezel preview.
  *
  * Data: destination search is Nominatim and routing is the public OSRM
  * demo server — both keyless OpenStreetMap services. GPS coordinates are
@@ -38,7 +45,7 @@ import {
   type NavRoute,
 } from "../shared/nav"
 
-const BEZEL_DEBOUNCE_MS = 250
+const WATCH_DEBOUNCE_MS = 250
 const PREVIEW_RETURN_MS = 10000
 const LENS_WRAP = 46
 const MAX_RECENTS = 12
@@ -63,10 +70,12 @@ const STORAGE_KEYS = {
   destination: "destination",
 } as const
 
-type BezelCommand = "next" | "prev" | "top"
+type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
 
-function matchBezelCommand(title: string, content: string): BezelCommand | null {
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -111,7 +120,7 @@ async function fetchJson(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<unk
     fetch(url, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "SatNav-MentraMiniapp/1.0.1 (personal use; OpenStreetMap data)",
+        "User-Agent": "SatNav-MentraMiniapp/1.0.2 (personal use; OpenStreetMap data)",
       },
     }),
     timeout,
@@ -166,12 +175,18 @@ registerMiniapp(async (session) => {
   // Diagnostics
   let lastInput: string | null = null
   let lastInputAt: number | null = null
-  let lastBezelCommand: BezelCommand | null = null
-  let lastBezelAt: number | null = null
-  let bezelCount = 0
-  let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens note (e.g. "Set destination on phone"), then status returns. */
+  let lensNote = ""
+  let lensNoteTimer: ReturnType<typeof setTimeout> | null = null
+  /** G1_AI repeat marker: current instruction header gains "· again". */
+  let repeatUntil = 0
+  let repeatTimer: ReturnType<typeof setTimeout> | null = null
   const seenNotificationIds = new Set<string>()
-  let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   let lastLensText = ""
 
   function snapshot(): AppState {
@@ -208,10 +223,10 @@ registerMiniapp(async (session) => {
       lastRouteError,
       lastInput,
       lastInputAt,
-      lastBezelCommand,
-      lastBezelAt,
-      bezelCount,
-      bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
       hasLocationPermission: session.location.hasPermission,
     }
@@ -245,6 +260,7 @@ registerMiniapp(async (session) => {
   }
 
   function lensText(): string {
+    if (lensNote) return lensNote
     const destName = destination?.name ?? ""
     switch (status) {
       case "arrived":
@@ -258,7 +274,7 @@ registerMiniapp(async (session) => {
           "Sat Nav · ready",
           ...wrapText(destName, LENS_WRAP).slice(0, 2),
           route ? `${formatMiles(route.distanceM)} · ${formatDuration(route.durationS)}` : "",
-          "Start on phone",
+          "Ready to start",
         ].join("\n")
       case "navigating":
       case "rerouting": {
@@ -283,7 +299,9 @@ registerMiniapp(async (session) => {
           distLabel = "behind"
         }
         const header =
-          `${step.arrow} ${distLabel}` + (previewIndex !== null ? " · preview" : "")
+          `${step.arrow} ${distLabel}` +
+          (previewIndex !== null ? " · preview" : "") +
+          (Date.now() < repeatUntil ? " · again" : "")
         return [header, ...instructionLines(step.instruction), "", footerLine()].join("\n")
       }
       default: {
@@ -297,6 +315,25 @@ registerMiniapp(async (session) => {
         return "Sat Nav\nSet destination on phone"
       }
     }
+  }
+
+  function clearLensNote(): void {
+    lensNote = ""
+    if (lensNoteTimer !== null) {
+      clearTimeout(lensNoteTimer)
+      lensNoteTimer = null
+    }
+  }
+
+  function showLensNote(text: string): void {
+    lensNote = text
+    if (lensNoteTimer !== null) clearTimeout(lensNoteTimer)
+    lensNoteTimer = setTimeout(() => {
+      lensNoteTimer = null
+      lensNote = ""
+      refresh()
+    }, 2500)
+    refresh()
   }
 
   function renderLens(): void {
@@ -790,6 +827,7 @@ registerMiniapp(async (session) => {
 
   async function startNavigation(): Promise<void> {
     if (!destination || status === "navigating" || status === "rerouting") return
+    clearLensNote()
     const token = ++routeToken
     status = "routing"
     error = ""
@@ -826,6 +864,7 @@ registerMiniapp(async (session) => {
   }
 
   function stopNavigation(): void {
+    clearLensNote()
     routeToken += 1
     unsubscribeSensors()
     clearPreview()
@@ -837,6 +876,7 @@ registerMiniapp(async (session) => {
   }
 
   function arrive(): void {
+    clearLensNote()
     routeToken += 1
     unsubscribeSensors()
     clearPreview()
@@ -851,6 +891,7 @@ registerMiniapp(async (session) => {
 
   function clearDestination(): void {
     if (status === "navigating" || status === "rerouting") return
+    clearLensNote()
     routeToken += 1
     destination = null
     route = null
@@ -871,18 +912,74 @@ registerMiniapp(async (session) => {
     previewTimer = null
   }
 
-  function applyBezelCommand(command: BezelCommand): void {
-    bezelCount += 1
-    lastBezelCommand = command
-    lastBezelAt = Date.now()
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    if (command === "toggle") {
+      // Watch button tap: start/stop ONLY with a route already planned
+      // on the phone. Never starts a search/destination entry — driving
+      // safety: nothing to type or pick from the watch.
+      if (status === "navigating" || status === "rerouting") {
+        stopNavigation()
+        watchNote = "navigation stopped"
+      } else if (
+        route &&
+        destination &&
+        (status === "ready" || (status === "idle" && paused))
+      ) {
+        watchNote = "starting navigation"
+        void startNavigation()
+      } else if (status === "routing" && route && destination) {
+        // Start already in progress (re-routing from here): tap cancels it.
+        stopNavigation()
+        watchNote = "start cancelled"
+      } else if (status === "searching" || status === "routing") {
+        watchNote = "route not ready yet"
+        refresh()
+      } else if (status === "arrived") {
+        watchNote = "already arrived"
+        refresh()
+      } else {
+        watchNote = "no route planned — set destination on phone"
+        showLensNote("Sat Nav\nSet destination on phone")
+      }
+      pushState()
+      return
+    }
+    if (command === "ai") {
+      // Watch button long press: repeat the current instruction —
+      // clears any bezel preview and marks the live instruction
+      // "· again" briefly (the instruction itself stays live).
+      if (route && (status === "navigating" || status === "rerouting")) {
+        clearPreview()
+        repeatUntil = Date.now() + 3000
+        if (repeatTimer !== null) clearTimeout(repeatTimer)
+        repeatTimer = setTimeout(() => {
+          repeatTimer = null
+          repeatUntil = 0
+          refresh()
+        }, 3000)
+        watchNote = "repeating current turn"
+        refresh()
+      } else if (!destination) {
+        watchNote = "not navigating — set destination on phone"
+        showLensNote("Sat Nav\nSet destination on phone")
+      } else {
+        watchNote = "not navigating — nothing to repeat"
+        refresh()
+      }
+      pushState()
+      return
+    }
     if (!route || (status !== "navigating" && status !== "rerouting")) {
-      bezelNote = "not navigating"
+      watchNote = "not navigating"
       refresh()
       return
     }
     if (command === "top") {
       clearPreview()
-      bezelNote = "back to current turn"
+      watchNote = "back to current turn"
       refresh()
       return
     }
@@ -893,23 +990,23 @@ registerMiniapp(async (session) => {
     )
     if (next === targetIndex) {
       clearPreview()
-      bezelNote = "current turn"
+      watchNote = "current turn"
     } else {
       previewIndex = next
       if (previewTimer) clearTimeout(previewTimer)
       previewTimer = setTimeout(() => {
         previewTimer = null
         previewIndex = null
-        bezelNote = "preview ended"
+        watchNote = "preview ended"
         refresh()
       }, PREVIEW_RETURN_MS)
-      bezelNote = `preview turn ${next + 1}/${route.steps.length}`
+      watchNote = `preview turn ${next + 1}/${route.steps.length}`
     }
     refresh()
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    const command = matchWatchCommand(data.title ?? "", data.content ?? "")
     if (!command) return
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) return
     if (data.notificationId) {
@@ -917,9 +1014,9 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
+    lastWatchCommandAt = now
+    applyWatchCommand(command)
   })
 
   // ---- glasses input (diagnostic only; never relied on) -------------------------

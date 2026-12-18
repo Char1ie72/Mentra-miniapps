@@ -6,6 +6,9 @@
 export type AppStatus =
   | "idle"
   | "listening"
+  /** Paused via watch button tap / phone: transcript kept, resume
+   *  continues the same conversation; not ended, not summarised. */
+  | "paused"
   | "summarising"
   | "done"
   | "error"
@@ -22,6 +25,9 @@ export interface AppState {
   lines: TranscriptLine[]
   interim: string
   summary: string
+  /** Interim summary from a watch long press (G1_AI) while the
+   *  conversation continues; empty until first requested. */
+  interimSummary: string
   error: string
   /** True when a Gemini key is stored on the phone. The key itself is
    *  never sent back to the UI layer. */
@@ -42,6 +48,15 @@ export interface AppState {
   /** What the last bezel command did, e.g. "page 2/4" or
    *  "no summary on lens". Empty until the first command. */
   bezelNote: string
+  /** Diagnostic: last Galaxy Watch button command accepted via the
+   *  G1 Bezel phone companion's silent notifications, or null.
+   *  G1_TOGGLE = watch button tap, G1_AI = watch button long press. */
+  lastWatchCommand: "G1_TOGGLE" | "G1_AI" | null
+  lastWatchAt: number | null
+  /** Watch button commands accepted this session (after dedupe/debounce). */
+  watchCount: number
+  /** What the last watch button command did. Empty until the first. */
+  watchNote: string
   /** Whether Mentra has granted this miniapp notification access. */
   hasNotificationPermission: boolean
 }

@@ -36,7 +36,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Astro Assistant 2</h1>
-      <p className="muted small">v1.1.0 · watch bezel paging</p>
+      <p className="muted small">v1.1.1 · watch bezel + button</p>
       <p className="status">
         {state.locationSource === "gps" && state.lat !== null
           ? `GPS ${state.lat.toFixed(2)}, ${state.lon?.toFixed(2)}`
@@ -61,7 +61,9 @@ export function App(): JSX.Element {
       </div>
       <p className="muted small">
         Turn your Galaxy Watch bezel to page the lens (auto-page pauses
-        for 30 seconds after a bezel turn). On the glasses (temple
+        for 30 seconds after a bezel turn). Watch button: tap = refresh
+        tonight + forecast, long press = best target card (again =
+        next target). On the glasses (temple
         touchpad, if Mentra delivers it): single tap = next page, long
         press = refresh, triple tap = auto-page on/off. Pages also turn
         themselves every 8 seconds while auto-page is on (pausing for 30
@@ -75,12 +77,12 @@ export function App(): JSX.Element {
           : "none yet — tap a temple and this line should update"}
       </p>
       <p className="muted small">
-        Last bezel command: {state.lastBezelCommand
-          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-          : "none yet — turn the watch bezel and this line should update"}
+        Last watch command: {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — turn the watch bezel, or tap / long-press the watch button"}
         {state.hasNotificationPermission
           ? ""
-          : " · notifications not allowed yet — allow them for Astro Assistant 2 in Mentra/Android settings, or the bezel can't reach it"}
+          : " · notifications not allowed yet — allow them for Astro Assistant 2 in Mentra/Android settings, or watch commands can't reach it"}
       </p>
 
       <section>

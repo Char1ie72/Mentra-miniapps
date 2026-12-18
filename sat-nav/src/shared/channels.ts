@@ -67,10 +67,10 @@ export interface AppState {
   lastRouteError: string
   lastInput: string | null
   lastInputAt: number | null
-  lastBezelCommand: "next" | "prev" | "top" | null
-  lastBezelAt: number | null
-  bezelCount: number
-  bezelNote: string
+  lastWatchCommand: "next" | "prev" | "top" | "toggle" | "ai" | null
+  lastWatchAt: number | null
+  watchCount: number
+  watchNote: string
   hasNotificationPermission: boolean
   hasLocationPermission: boolean
 }

@@ -15,6 +15,9 @@
  *   contains "G1_SCROLL_DOWN" or "G1 NEXT"  -> next page
  *   contains "G1_SCROLL_UP"   or "G1 PREV"  -> previous page
  *   contains "G1_SCROLL_TOP"                -> first page
+ *   contains "G1_TOGGLE" (watch button tap)       -> first page
+ *   contains "G1_AI" (watch button long press)    -> next page
+ * (No auto-page in this test app, so toggle = back to the top.)
  * Every other notification is ignored for paging but logged in the
  * phone UI diagnostic (time, app, package, title) so we can see
  * exactly what Mentra delivers. Identical notificationIds are deduped
@@ -95,10 +98,12 @@ function paginate(text: string): string[] {
   return pages.length > 0 ? pages : [""]
 }
 
-type Command = "next" | "prev" | "top"
+type Command = "next" | "prev" | "top" | "toggle" | "ai"
 
 function matchCommand(title: string, content: string): Command | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -116,6 +121,9 @@ registerMiniapp(async (session) => {
   let recentNotifications: NotificationLogEntry[] = []
   let lastInput: string | null = null
   let lastInputAt: number | null = null
+  let lastWatchCommand: Command | null = null
+  let lastWatchAt: number | null = null
+  let watchNote = ""
   const seenNotificationIds = new Set<string>()
   let lastCommandAt = 0
 
@@ -131,6 +139,9 @@ registerMiniapp(async (session) => {
       recentNotifications,
       lastInput,
       lastInputAt,
+      lastWatchCommand,
+      lastWatchAt,
+      watchNote,
     }
   }
 
@@ -173,9 +184,9 @@ registerMiniapp(async (session) => {
   }
 
   function applyCommand(command: Command): void {
-    if (command === "next") setPage(page + 1)
+    if (command === "next" || command === "ai") setPage(page + 1)
     else if (command === "prev") setPage(page - 1)
-    else setPage(0)
+    else setPage(0) // "top" and watch-button tap ("toggle")
   }
 
   function setText(text: string): void {
@@ -207,7 +218,13 @@ registerMiniapp(async (session) => {
           lastCommandAt = now
           commandCount += 1
           action = command
+          lastWatchCommand = command
+          lastWatchAt = now
           applyCommand(command)
+          watchNote =
+            command === "toggle"
+              ? "back to first page"
+              : `page ${page + 1}/${pages.length}`
         }
       }
     }

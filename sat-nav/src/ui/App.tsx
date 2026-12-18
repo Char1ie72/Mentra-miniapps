@@ -110,7 +110,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Sat Nav</h1>
-      <p className="muted small">v1.0.1 · driving directions on the lens · watch bezel previews turns</p>
+      <p className="muted small">v1.0.2 · driving directions on the lens · watch bezel + button</p>
       <p className="notice">
         ⚠ Set your destination before driving. Never type, tap or read this
         screen while moving — the lens shows one instruction at a time, and
@@ -180,8 +180,10 @@ export function App(): JSX.Element {
             <p className="muted small">
               Turn your Galaxy Watch bezel to preview the next or previous
               turn on the lens; it returns to the current turn by itself
-              after 10 seconds. Stop navigation (when safely parked) to
-              change destination.
+              after 10 seconds. Watch button: tap = start/stop (only with
+              a route already planned here), long press = repeat the
+              current instruction. Stop navigation (when safely parked)
+              to change destination.
             </p>
           )}
         </section>
@@ -319,13 +321,13 @@ export function App(): JSX.Element {
       <section>
         <h2>Diagnostics</h2>
         <p className="muted small">
-          Last bezel command:{" "}
-          {state.lastBezelCommand
-            ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-            : "none yet — turn the watch bezel while navigating"}
+          Last watch command:{" "}
+          {state.lastWatchCommand
+            ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+            : "none yet — turn the watch bezel, or tap / long-press the watch button"}
           {state.hasNotificationPermission
             ? ""
-            : " · notifications not allowed yet — allow them for Sat Nav in Mentra/Android settings, or the bezel can't reach it"}
+            : " · notifications not allowed yet — allow them for Sat Nav in Mentra/Android settings, or watch commands can't reach it"}
         </p>
         <p className="muted small">
           Last glasses input:{" "}

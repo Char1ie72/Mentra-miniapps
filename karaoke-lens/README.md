@@ -13,7 +13,9 @@ lens, the next line below, advancing in time with the song.
    and the song title at the top. Intro and instrumental gaps show ♪.
 4. Turn your Galaxy Watch bezel to nudge a line forward or back if
    it drifts (auto-advance holds briefly). Bezel TOP restarts.
-   Play/pause/restart and line buttons are in the phone UI.
+   Watch button: **tap** = play/pause, **long press** = restart from
+   the top. Play/pause/restart and line buttons are also in the
+   phone UI.
 5. If lyrics run early or late, use the ±0.5s timing offset.
 
 Recent songs are kept on the phone for one-tap reloading.
@@ -34,10 +36,11 @@ fix that.
 
 ## Permissions
 
-- Notifications: receives Galaxy Watch bezel commands
-  (`G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`) from the
-  G1 Bezel phone app. Only those command titles are acted on; other
-  notifications are ignored and never stored or sent anywhere.
+- Notifications: receives Galaxy Watch commands from the G1 Bezel
+  phone app — bezel (`G1_SCROLL_DOWN` / `G1_SCROLL_UP` /
+  `G1_SCROLL_TOP`) and button (`G1_TOGGLE` tap, `G1_AI` long press).
+  Only those command titles are acted on; other notifications are
+  ignored and never stored or sent anywhere.
 - No microphone, no location, no API key.
 
 ## Install

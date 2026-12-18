@@ -76,15 +76,15 @@ export interface AppState {
   /** Diagnostic: last raw glasses input kind, verbatim, or null. */
   lastInput: string | null
   lastInputAt: number | null
-  /** Diagnostic: last Galaxy Watch bezel command accepted via the
+  /** Diagnostic: last Galaxy Watch command accepted (bezel or button) via the
    *  G1 Bezel phone companion's silent notifications, or null. */
-  lastBezelCommand: "next" | "prev" | "top" | null
-  lastBezelAt: number | null
-  /** Bezel commands accepted this session (after dedupe/debounce). */
-  bezelCount: number
-  /** What the last bezel command did, e.g. "page 2/5".
+  lastWatchCommand: "next" | "prev" | "top" | "toggle" | "ai" | null
+  lastWatchAt: number | null
+  /** Watch commands accepted this session (after dedupe/debounce). */
+  watchCount: number
+  /** What the last watch command did, e.g. "page 2/5".
    *  Empty until the first command. */
-  bezelNote: string
+  watchNote: string
   /** Whether Mentra has granted this miniapp notification access. */
   hasNotificationPermission: boolean
 }

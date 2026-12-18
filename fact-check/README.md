@@ -9,7 +9,10 @@ the other view stated fairly.
 
 1. Open Fact Check Lens in Mentra, paste your free Gemini API key in
    Settings (same key as Context Lens; stored only on your phone).
-2. Tap **Start listening**. The lens shows only a listening indicator.
+2. Tap **Start listening** on the phone, or tap your **Galaxy Watch
+   button** (v1.0.1): watch tap = start/pause/resume (pausing keeps
+   the session), watch long press = **Check now**. Only the open
+   miniapp receives watch commands; the phone UI shows the last one. The lens shows only a listening indicator.
 3. Every 45 seconds (Settings: 30/45/60/90), if there's enough new
    speech, one Gemini request checks the main claim just heard.
    **Check now** forces a check straight away.
@@ -54,5 +57,5 @@ https://char1ie72.github.io/Mentra-miniapps/fact-check/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.fact_check` · v1.0.0 · 17 December 2026.
+Package: `io.github.char1ie72.fact_check` · v1.0.1.
 No API key is bundled with this app.

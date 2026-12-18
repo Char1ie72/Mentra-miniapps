@@ -17,6 +17,14 @@
  * notifications are ignored, never stored, never shown, never sent
  * anywhere. A bezel turn pages the summary currently on the lens; with
  * no summary showing it does nothing but update the phone-UI diagnostic.
+ *
+ * Galaxy Watch button (v0.2.1): the same companion posts G1_TOGGLE on a
+ * watch button tap (start / pause / resume — pausing keeps the
+ * transcript and does NOT end or summarise the conversation) and G1_AI
+ * on a long press (summarise so far: an interim summary on the lens
+ * while listening continues). Only the open miniapp receives them;
+ * deduped and debounced like bezel paging. The lens never shows the
+ * transcript or control instructions — status and summaries only.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -123,6 +131,22 @@ function matchBezelCommand(title: string, content: string): BezelCommand | null 
   return null
 }
 
+type WatchCommand = "G1_TOGGLE" | "G1_AI"
+
+/**
+ * Match a watch button command in a notification (same title + content,
+ * case-insensitive matching as bezel paging):
+ *   G1_TOGGLE -> watch button tap (start / pause / resume)
+ *   G1_AI     -> watch button long press (summarise so far)
+ * Only the open miniapp receives these. Anything else is ignored.
+ */
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
+  const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "G1_TOGGLE"
+  if (haystack.includes("G1_AI")) return "G1_AI"
+  return null
+}
+
 registerMiniapp(async (session) => {
   // The session's UI bus is untyped by default; bind it to our registry.
   const ui = session.ui as unknown as UIModule<Channels>
@@ -130,6 +154,11 @@ registerMiniapp(async (session) => {
   let lines: TranscriptLine[] = []
   let interim = ""
   let summary = ""
+  let interimSummary = ""
+  let interimPages: string[] = []
+  let showingInterim = false
+  let interimBusy = false
+  let interimTimer: ReturnType<typeof setTimeout> | null = null
   let error = ""
   let apiKey = ""
   let model = DEFAULT_MODEL
@@ -144,8 +173,16 @@ registerMiniapp(async (session) => {
   let lastBezelAt: number | null = null
   let bezelCount = 0
   let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens state message after a watch command, then status returns. */
+  let lensFlash = ""
+  let lensFlashTimer: ReturnType<typeof setTimeout> | null = null
   const seenNotificationIds = new Set<string>()
   let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
 
   // ---- state push -------------------------------------------------------
 
@@ -155,6 +192,7 @@ registerMiniapp(async (session) => {
       lines,
       interim,
       summary,
+      interimSummary,
       error,
       hasKey: apiKey.length > 0,
       model,
@@ -167,6 +205,10 @@ registerMiniapp(async (session) => {
       lastBezelAt,
       bezelCount,
       bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -203,9 +245,19 @@ registerMiniapp(async (session) => {
   }
 
   function renderStatusLens(): void {
-    if (status === "listening") {
-      const latest = interim || lines[lines.length - 1]?.text || "Listening…"
-      renderLens(`● Listening (${lines.length} lines)`, latest)
+    // Lens shows status and summaries only — never the transcript,
+    // never control instructions.
+    if (lensFlash) {
+      renderLens("Conversation Summary", lensFlash)
+    } else if (showingInterim && interimPages.length > 0) {
+      renderLens(
+        `Interim summary ${page + 1}/${interimPages.length}`,
+        interimPages[page] ?? "",
+      )
+    } else if (status === "listening") {
+      renderLens(`● Listening (${lines.length} lines)`, "Listening…")
+    } else if (status === "paused") {
+      renderLens("○ Paused", `${lines.length} lines kept`)
     } else if (status === "summarising") {
       renderLens("Summarising…", "Sending transcript to Gemini.")
     } else if (status === "done" && summaryPages.length > 0) {
@@ -216,13 +268,35 @@ registerMiniapp(async (session) => {
     } else if (status === "error") {
       renderLens("Something went wrong", error || "See the phone app.")
     } else {
-      renderLens(
-        "Conversation Summary",
-        apiKey
-          ? "Tap Start on your phone."
-          : "Add your Gemini API key in the phone app first.",
-      )
+      renderLens("Conversation Summary", apiKey ? "Ready" : "No Gemini key yet")
     }
+  }
+
+  /** Show a brief state message on the lens (watch command feedback),
+   *  then return to the normal status/summary display. */
+  function showLensFlash(text: string): void {
+    lensFlash = text
+    if (lensFlashTimer !== null) clearTimeout(lensFlashTimer)
+    lensFlashTimer = setTimeout(() => {
+      lensFlashTimer = null
+      lensFlash = ""
+      renderStatusLens()
+    }, 2500)
+    renderStatusLens()
+  }
+
+  function clearLensFlash(): void {
+    if (lensFlashTimer !== null) clearTimeout(lensFlashTimer)
+    lensFlashTimer = null
+    lensFlash = ""
+  }
+
+  /** Take the interim summary off the lens (its text stays in the
+   *  phone UI); listening/paused status shows again. */
+  function hideInterim(): void {
+    showingInterim = false
+    if (interimTimer !== null) clearTimeout(interimTimer)
+    interimTimer = null
   }
 
   /** Throttle interim-caption lens updates so we don't flood the display. */
@@ -277,17 +351,7 @@ registerMiniapp(async (session) => {
 
   // ---- listening --------------------------------------------------------
 
-  function startListening(): void {
-    if (status === "listening" || status === "summarising") return
-    lines = []
-    interim = ""
-    summary = ""
-    summaryPages = []
-    page = 0
-    error = ""
-    startedAt = Date.now()
-    status = "listening"
-
+  function subscribeTranscription(): void {
     unsubscribeTranscription = session.transcription.on((data) => {
       const text = data.text.trim()
       if (!text) return
@@ -306,7 +370,49 @@ registerMiniapp(async (session) => {
         renderStatusLensThrottled()
       }
     })
+  }
 
+  /** Start a fresh conversation. Only from an explicit phone/watch
+   *  action — listening never starts or resumes by itself. */
+  function startListening(): void {
+    if (status === "listening" || status === "summarising" || status === "paused") return
+    lines = []
+    interim = ""
+    summary = ""
+    summaryPages = []
+    interimSummary = ""
+    interimPages = []
+    hideInterim()
+    page = 0
+    error = ""
+    startedAt = Date.now()
+    status = "listening"
+    subscribeTranscription()
+    pushState()
+    renderStatusLens()
+  }
+
+  /**
+   * Pause (watch button tap): stop hearing, keep the transcript.
+   * Deliberately does NOT end or summarise — an accidental tap cannot
+   * finish a long recording. Resume continues the same conversation.
+   */
+  function pauseListening(): void {
+    if (status !== "listening") return
+    stopTranscription()
+    hideInterim()
+    status = "paused"
+    void persistTranscriptAndSummary()
+    pushState()
+    renderStatusLens()
+  }
+
+  function resumeListening(): void {
+    if (status !== "paused") return
+    error = ""
+    hideInterim()
+    status = "listening"
+    subscribeTranscription()
     pushState()
     renderStatusLens()
   }
@@ -321,11 +427,26 @@ registerMiniapp(async (session) => {
 
   // ---- Gemini summary ---------------------------------------------------
 
-  async function summarise(): Promise<void> {
-    if (status === "summarising") return
-    stopTranscription()
+  /**
+   * Summarise with Gemini. Final (phone End & summarise): stops
+   * listening and the summary replaces the conversation. Interim
+   * (watch long press, G1_AI): summarises so far WITHOUT destroying
+   * the session — listening/paused continues, the interim summary
+   * shows paged on the lens for a while (bezel pages it), then the
+   * status indicator returns. One Gemini request either way.
+   */
+  async function summarise(interimOnly = false): Promise<void> {
+    if (status === "summarising" || interimBusy) return
+    if (!interimOnly) {
+      stopTranscription()
+      hideInterim()
+    }
 
     if (lines.length === 0) {
+      if (interimOnly) {
+        showLensFlash("Nothing to summarise yet")
+        return
+      }
       status = "error"
       error = "Nothing was transcribed, so there is nothing to summarise. Check the glasses microphone and try again."
       pushState()
@@ -333,6 +454,11 @@ registerMiniapp(async (session) => {
       return
     }
     if (!apiKey) {
+      if (interimOnly) {
+        // Keep listening/paused exactly as it was.
+        showLensFlash("No Gemini key yet")
+        return
+      }
       status = "error"
       error = "No Gemini API key saved yet. Paste your free key in Settings below, then tap Summarise again — your transcript is kept."
       await persistTranscriptAndSummary()
@@ -341,10 +467,15 @@ registerMiniapp(async (session) => {
       return
     }
 
-    status = "summarising"
+    if (interimOnly) {
+      interimBusy = true
+      showLensFlash("Summarising so far…")
+    } else {
+      status = "summarising"
+    }
     error = ""
     pushState()
-    renderStatusLens()
+    if (!interimOnly) renderStatusLens()
     await persistTranscriptAndSummary()
 
     const transcriptText = lines
@@ -387,20 +518,43 @@ registerMiniapp(async (session) => {
         throw new Error("Gemini replied without any summary text. Try Summarise again.")
       }
 
-      summary = text.trim()
-      summaryPages = paginate(summary, 38, 6)
-      page = 0
-      status = "done"
-      await persistTranscriptAndSummary()
+      if (interimOnly) {
+        interimSummary = text.trim()
+        interimPages = paginate(interimSummary, 38, 6)
+        page = 0
+        showingInterim = true
+        clearLensFlash()
+        // Interim summary stays up to read/page, then status returns.
+        if (interimTimer !== null) clearTimeout(interimTimer)
+        interimTimer = setTimeout(() => {
+          interimTimer = null
+          showingInterim = false
+          pushState()
+          renderStatusLens()
+        }, 90_000)
+      } else {
+        summary = text.trim()
+        summaryPages = paginate(summary, 38, 6)
+        page = 0
+        status = "done"
+        await persistTranscriptAndSummary()
+      }
     } catch (err) {
-      status = "error"
-      error =
+      const message =
         err instanceof Error && err.message === "timeout"
           ? "Gemini took too long to reply. Your transcript is kept — tap Summarise again."
           : err instanceof Error
             ? err.message
             : "Could not reach Gemini. Check the phone's internet connection, then tap Summarise again."
+      error = message
+      if (interimOnly) {
+        // Session untouched; phone UI shows the error detail.
+        showLensFlash("Summary failed — see phone")
+      } else {
+        status = "error"
+      }
     }
+    interimBusy = false
     pushState()
     renderStatusLens()
   }
@@ -446,8 +600,9 @@ registerMiniapp(async (session) => {
   // ---- paging -----------------------------------------------------------
 
   function setPage(next: number): void {
-    if (summaryPages.length === 0) return
-    page = Math.min(Math.max(next, 0), summaryPages.length - 1)
+    const pages = showingInterim ? interimPages : summaryPages
+    if (pages.length === 0) return
+    page = Math.min(Math.max(next, 0), pages.length - 1)
     pushState()
     renderStatusLens()
   }
@@ -461,11 +616,78 @@ registerMiniapp(async (session) => {
   // no summary showing it changes nothing on the lens and just updates
   // the phone-UI diagnostic, so the first test still proves the chain.
 
+
+  // ---- Galaxy Watch button: tap = start/pause, long press = AI -------
+  // G1_TOGGLE never ends the conversation: listening -> paused (kept),
+  // paused -> resume, otherwise start fresh. G1_AI summarises so far
+  // (interim, session kept) while listening/paused; with a finished
+  // transcript it summarises that; with nothing heard it starts
+  // listening and says so on the lens.
+
+  function toggleListening(): string {
+    if (status === "listening") {
+      pauseListening()
+      showLensFlash("○ Paused")
+      return "paused (kept, not ended)"
+    }
+    if (status === "paused") {
+      resumeListening()
+      showLensFlash(apiKey ? "● Listening" : "No Gemini key yet")
+      return "resumed listening"
+    }
+    if (status === "summarising") {
+      showLensFlash("Summarising…")
+      return "already summarising"
+    }
+    startListening()
+    showLensFlash(apiKey ? "● Listening" : "No Gemini key yet")
+    return "started listening"
+  }
+
+  function aiNow(): string {
+    if (status === "summarising" || interimBusy) {
+      showLensFlash("Summarising…")
+      return "already summarising"
+    }
+    if (status === "listening" || status === "paused") {
+      if (!apiKey) {
+        showLensFlash("No Gemini key yet")
+        return "no Gemini key"
+      }
+      if (lines.length === 0) {
+        showLensFlash("Nothing to summarise yet")
+        return "nothing to summarise yet"
+      }
+      void summarise(true)
+      return "interim summary (session kept)"
+    }
+    if (lines.length > 0) {
+      if (!apiKey) {
+        showLensFlash("No Gemini key yet")
+        return "no Gemini key"
+      }
+      void summarise()
+      return "summarise now"
+    }
+    startListening()
+    showLensFlash(apiKey ? "● Listening\nNothing to summarise yet" : "No Gemini key yet")
+    return "started listening — nothing to summarise yet"
+  }
+
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    watchNote = command === "G1_TOGGLE" ? toggleListening() : aiNow()
+    pushState()
+  }
+
   function applyBezelCommand(command: BezelCommand): void {
     bezelCount += 1
     lastBezelCommand = command
     lastBezelAt = Date.now()
-    if (status !== "done" || summaryPages.length === 0) {
+    const pages = showingInterim ? interimPages : summaryPages
+    if ((!showingInterim && status !== "done") || pages.length === 0) {
       bezelNote =
         status === "error" ? "summary hidden by error" : "no summary on lens"
       pushState()
@@ -474,13 +696,16 @@ registerMiniapp(async (session) => {
     const target =
       command === "next" ? page + 1 : command === "prev" ? page - 1 : 0
     setPage(target)
-    bezelNote = `page ${page + 1}/${summaryPages.length}`
+    bezelNote = `page ${page + 1}/${pages.length}`
     pushState()
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
-    if (!command) return // not ours: ignore, store nothing
+    const title = data.title ?? ""
+    const content = data.content ?? ""
+    const watchCommand = matchWatchCommand(title, content)
+    const command = watchCommand ? null : matchBezelCommand(title, content)
+    if (!watchCommand && !command) return // not ours: ignore, store nothing
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
       return // duplicate delivery of the same command
     }
@@ -490,16 +715,24 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (watchCommand) {
+      // Same ~250ms debounce as bezel paging, on its own clock so a
+      // bezel turn just before a button press cannot swallow the press.
+      if (now - lastWatchCommandAt < BEZEL_DEBOUNCE_MS) return
+      lastWatchCommandAt = now
+      applyWatchCommand(watchCommand)
+    } else if (command) {
+      if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
+      lastBezelCommandAt = now
+      applyBezelCommand(command)
+    }
   })
 
   // ---- glasses input ----------------------------------------------------
-  // The G1 has no physical button — temple touchpads only — so taps are
-  // the primary input: single tap acts like a short press (start
-  // listening / stop & summarise / next summary page), long press starts
-  // a fresh conversation, and swipes page the summary.
+  // Temple touchpads only on the G1, and Mentra may not deliver these
+  // at all — kept harmless and mirroring the watch button: single tap
+  // start/pause/resume (never ends the conversation), long press
+  // summarise so far, swipes page the summary.
   // Subscribe unfiltered; unknown kinds still show in the phone-UI
   // diagnostic so we can see exactly what Mentra delivers.
 
@@ -509,8 +742,8 @@ registerMiniapp(async (session) => {
   }
 
   function shortPressAction(): void {
-    if (status === "listening") {
-      void summarise()
+    if (status === "listening" || status === "paused") {
+      toggleListening()
     } else if (status === "done" && page < summaryPages.length - 1) {
       setPage(page + 1)
     } else if (status !== "summarising") {
@@ -519,7 +752,7 @@ registerMiniapp(async (session) => {
   }
 
   function longPressAction(): void {
-    if (status !== "summarising") startListening()
+    aiNow()
   }
 
   session.input.onTouch((data) => {
@@ -529,10 +762,10 @@ registerMiniapp(async (session) => {
     } else if (data.kind === "long_press") {
       longPressAction()
     } else if (NEXT_GESTURES.has(data.kind)) {
-      if (status === "done") setPage(page + 1)
+      if (status === "done" || showingInterim) setPage(page + 1)
       else pushState()
     } else if (PREV_GESTURES.has(data.kind)) {
-      if (status === "done") setPage(page - 1)
+      if (status === "done" || showingInterim) setPage(page - 1)
       else pushState()
     } else {
       pushState() // surface the unknown kind in the diagnostic line
@@ -552,7 +785,10 @@ registerMiniapp(async (session) => {
     pushState()
   })
   ui.on("request-state", () => pushState())
-  ui.on("start-listening", () => startListening())
+  ui.on("start-listening", () => {
+    if (status === "paused") resumeListening()
+    else startListening()
+  })
   ui.on("stop-and-summarise", () => void summarise())
   ui.on("summarise-again", () => void summarise())
   ui.on("next-page", () => setPage(page + 1))
@@ -572,6 +808,8 @@ registerMiniapp(async (session) => {
     if (status === "error" && apiKey) {
       status = summary ? "done" : "idle"
       error = ""
+    } else if (apiKey && error.startsWith("No Gemini")) {
+      error = ""
     }
     pushState()
     renderStatusLens()
@@ -583,6 +821,9 @@ registerMiniapp(async (session) => {
     interim = ""
     summary = ""
     summaryPages = []
+    interimSummary = ""
+    interimPages = []
+    hideInterim()
     page = 0
     error = ""
     startedAt = null

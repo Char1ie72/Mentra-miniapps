@@ -12,7 +12,7 @@ export interface NotificationLogEntry {
   packageName: string
   title: string
   content: string
-  /** What the app did with it: "next" | "prev" | "top" | "ignored" | "duplicate". */
+  /** What the app did with it: "next" | "prev" | "top" | "toggle" | "ai" | "ignored" | "duplicate" | "debounced". */
   action: string
 }
 
@@ -35,6 +35,11 @@ export interface AppState {
   /** Diagnostic: last raw glasses input kind, verbatim, or null. */
   lastInput: string | null
   lastInputAt: number | null
+  /** Diagnostic: last watch command accepted (bezel or button). */
+  lastWatchCommand: "next" | "prev" | "top" | "toggle" | "ai" | null
+  lastWatchAt: number | null
+  /** What the last watch command did, e.g. "page 2/5". */
+  watchNote: string
 }
 
 export interface Channels {

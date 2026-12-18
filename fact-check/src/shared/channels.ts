@@ -35,6 +35,10 @@ export type LensDensity = "comfortable" | "dense" | "maximum"
 export interface AppState {
   /** True only while the user has explicitly switched listening on. */
   listening: boolean
+  /** True when a listening session is paused (watch button tap or
+   *  phone): transcript/history are kept and resuming continues it.
+   *  False when idle or fully stopped. */
+  paused: boolean
   /** True while a Gemini card request is in flight. */
   thinking: boolean
   lines: TranscriptLine[]
@@ -79,6 +83,15 @@ export interface AppState {
   /** What the last bezel command did, e.g. "page 2/4" or
    *  "no card on lens". Empty until the first command. */
   bezelNote: string
+  /** Diagnostic: last Galaxy Watch button command accepted via the
+   *  G1 Bezel phone companion's silent notifications, or null.
+   *  G1_TOGGLE = watch button tap, G1_AI = watch button long press. */
+  lastWatchCommand: "G1_TOGGLE" | "G1_AI" | null
+  lastWatchAt: number | null
+  /** Watch button commands accepted this session (after dedupe/debounce). */
+  watchCount: number
+  /** What the last watch button command did. Empty until the first. */
+  watchNote: string
   /** Whether Mentra has granted this miniapp notification access. */
   hasNotificationPermission: boolean
 }

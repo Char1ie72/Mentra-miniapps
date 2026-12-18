@@ -20,6 +20,13 @@ messages or memory. For those, ask the real Boris in the Muse app.
 5. Follow-ups keep context: "and in miles?" works.
 6. Tap **Stop listening** when done. Nothing is sent while paused.
 
+Watch button (G1 Bezel companion): **tap** = start/pause listening
+(the "Hey Boris" wake gate still applies while listening); **long
+press** = ask now — the next thing you say is taken as the question
+with no wake phrase (it starts listening first if paused), or, if a
+question is already collected, it is answered straight away instead
+of waiting for the speech pause.
+
 You can also type a question in the phone UI.
 
 ## Settings
@@ -33,8 +40,9 @@ You can also type a question in the phone UI.
 
 Questions, plus the last few exchanges for follow-up context, are sent
 to Google Gemini using your key. History is stored on the phone only.
-Bezel commands arrive as silent notifications titled
-`G1_SCROLL_DOWN` / `G1_SCROLL_UP` from the G1 Bezel companion; other
+Watch commands arrive as silent notifications from the G1 Bezel
+companion — `G1_SCROLL_DOWN` / `G1_SCROLL_UP` (bezel paging),
+`G1_TOGGLE` (button tap) and `G1_AI` (button long press); other
 notifications are ignored and never stored.
 
 ## Install

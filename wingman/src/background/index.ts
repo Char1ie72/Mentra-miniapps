@@ -31,6 +31,12 @@
  * notifications are ignored, never stored, never shown, never sent
  * anywhere. A bezel turn pages the card currently on the lens and
  * pauses auto-paging briefly.
+ *
+ * Galaxy Watch button (this version): the same companion posts
+ * G1_TOGGLE on a watch button tap (start / pause — pausing keeps the
+ * session, resuming continues it; listening never resumes by itself)
+ * and G1_AI on a long press (More ideas now). Only the open
+ * miniapp receives them; deduped and debounced like bezel paging.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -171,10 +177,27 @@ function matchBezelCommand(title: string, content: string): BezelCommand | null 
   return null
 }
 
+type WatchCommand = "G1_TOGGLE" | "G1_AI"
+
+/**
+ * Match a watch button command in a notification (same title + content,
+ * case-insensitive matching as bezel paging):
+ *   G1_TOGGLE -> watch button tap (start / pause)
+ *   G1_AI     -> watch button long press (AI action now)
+ * Only the open miniapp receives these. Anything else is ignored.
+ */
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
+  const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "G1_TOGGLE"
+  if (haystack.includes("G1_AI")) return "G1_AI"
+  return null
+}
+
 registerMiniapp(async (session) => {
   // The session's UI bus is untyped by default; bind it to our registry.
   const ui = session.ui as unknown as UIModule<Channels>
   let listening = false
+  let paused = false
   let thinking = false
   let lines: TranscriptLine[] = []
   let interim = ""
@@ -208,8 +231,16 @@ registerMiniapp(async (session) => {
   let lastBezelAt: number | null = null
   let bezelCount = 0
   let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens state message after a watch command, then status returns. */
+  let lensFlash = ""
+  let lensFlashTimer: ReturnType<typeof setTimeout> | null = null
   const seenNotificationIds = new Set<string>()
   let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   /** Total transcript words already covered by a card check. */
   let coveredWords = 0
   /** Earliest time the next automatic card check may run. */
@@ -218,6 +249,7 @@ registerMiniapp(async (session) => {
   /** Bumped on Start/Stop so a request still in flight when listening
    *  stops is discarded instead of landing after the session ended. */
   let listeningSession = 0
+  let requestSeq = 0
 
   // ---- derived helpers --------------------------------------------------
 
@@ -255,6 +287,7 @@ registerMiniapp(async (session) => {
   function snapshot(): AppState {
     return {
       listening,
+      paused,
       thinking,
       cards,
       currentCardId,
@@ -284,6 +317,10 @@ registerMiniapp(async (session) => {
       lastBezelAt,
       bezelCount,
       bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -342,6 +379,10 @@ registerMiniapp(async (session) => {
    */
   function renderStatusLens(): void {
     const header = `Wingman · ${listening ? "listening" : "paused"}`
+    if (lensFlash) {
+      renderLens(header, lensFlash)
+      return
+    }
     if (error) {
       renderLens(header, error)
       return
@@ -371,6 +412,27 @@ registerMiniapp(async (session) => {
     } else {
       renderLens(header, "○ paused")
     }
+  }
+
+
+  /** Show a brief state message on the lens (watch command feedback),
+   *  then return to the normal status/card/summary display. No control
+   *  instructions and no transcript are ever flashed. */
+  function showLensFlash(text: string): void {
+    lensFlash = text
+    if (lensFlashTimer !== null) clearTimeout(lensFlashTimer)
+    lensFlashTimer = setTimeout(() => {
+      lensFlashTimer = null
+      lensFlash = ""
+      renderStatusLens()
+    }, 2500)
+    renderStatusLens()
+  }
+
+  function clearLensFlash(): void {
+    if (lensFlashTimer !== null) clearTimeout(lensFlashTimer)
+    lensFlashTimer = null
+    lensFlash = ""
   }
 
   // ---- card on-lens display window --------------------------------------
@@ -416,6 +478,7 @@ registerMiniapp(async (session) => {
   /** Put the current card on the lens and (re)start its page timer. */
   function showCurrentCardOnLens(extraSec = 0): void {
     if (!currentCard() || cardPages.length === 0) return
+    clearLensFlash()
     cardOnLens = true
     armCardPageTimer(extraSec)
   }
@@ -497,21 +560,34 @@ registerMiniapp(async (session) => {
 
   // ---- listening --------------------------------------------------------
 
-  function startListening(): void {
+  /**
+   * Start listening. With `resume` (watch button tap or phone Resume
+   * after a pause) the paused session continues: transcript, covered
+   * words, card history and start time are all kept. Without it, a
+   * fresh session starts and nothing heard before is carried over.
+   * Listening only ever starts from an explicit phone/watch action.
+   */
+  function startListening(resume = false): void {
     if (listening) return
     listening = true
+    paused = false
     listeningSession += 1
-    // Fresh session: nothing heard in a previous session is carried over.
-    lines = []
+    if (!resume) {
+      lines = []
+      coveredWords = 0
+      startedAt = Date.now()
+      lastHeardAt = null
+    }
     interim = ""
-    coveredWords = 0
     error = ""
     notice = ""
     hideCardFromLens()
-    startedAt = Date.now()
     nextCheckAt = Date.now() + (pace === "fast" ? 4000 : 10000)
-    lastCheckResult = apiKey ? `Waiting for speech (0/${MIN_NEW_WORDS} words)` : "No Gemini key saved — paste it in Settings below"
-    lastHeardAt = null
+    lastCheckResult = apiKey
+      ? resume
+        ? "Resumed — waiting for speech"
+        : `Waiting for speech (0/${MIN_NEW_WORDS} words)`
+      : "No Gemini key saved — paste it in Settings below"
 
     unsubscribeTranscription = session.transcription.on((data) => {
       const text = data.text.trim()
@@ -544,10 +620,42 @@ registerMiniapp(async (session) => {
     renderStatusLens()
   }
 
-  function stopListening(): void {
+  /**
+   * Pause (watch button tap): stop hearing, but keep the session —
+   * transcript and card history stay, and resuming continues where it
+   * left off. A request still in flight is discarded. Nothing is sent
+   * to Gemini while paused, and it never resumes by itself.
+   */
+  function pauseListening(): void {
     if (!listening) return
     listening = false
+    paused = true
     listeningSession += 1
+    if (pauseTimer) {
+      clearTimeout(pauseTimer)
+      pauseTimer = null
+    }
+    if (unsubscribeTranscription) {
+      unsubscribeTranscription()
+      unsubscribeTranscription = null
+    }
+    interim = ""
+    hideCardFromLens()
+    void persistSession()
+    pushState()
+    renderStatusLens()
+  }
+
+  /** Full stop (phone Stop): the transcript does not outlive it. */
+  function stopListening(): void {
+    if (!listening && !paused) return
+    listening = false
+    paused = false
+    listeningSession += 1
+    if (pauseTimer) {
+      clearTimeout(pauseTimer)
+      pauseTimer = null
+    }
     // The transcript does not outlive the listening session.
     lines = []
     interim = ""
@@ -626,6 +734,7 @@ registerMiniapp(async (session) => {
     }
 
     thinking = true
+    const myRequest = ++requestSeq
     lastRequestAt = Date.now()
     lastCheckResult = "Asking Gemini for suggestions…"
     lastCheckAt = Date.now()
@@ -709,6 +818,7 @@ registerMiniapp(async (session) => {
         void persistSession()
       }
     } catch (err) {
+      if (sessionAtRequest !== listeningSession) return // paused/stopped mid-request
       const httpStatus = (err as {httpStatus?: number})?.httpStatus
       // Back off instead of hammering: double the wait after a 429.
       nextCheckAt =
@@ -722,7 +832,7 @@ registerMiniapp(async (session) => {
             ? err.message
             : "Could not reach Gemini. Check the phone's internet connection. Still listening."
     } finally {
-      thinking = false
+      if (myRequest === requestSeq) thinking = false
       pushState()
       renderStatusLens()
     }
@@ -862,6 +972,55 @@ registerMiniapp(async (session) => {
   // card showing it changes nothing on the lens and just updates the
   // phone-UI diagnostic, so the first test still proves the chain.
 
+
+  // ---- Galaxy Watch button: tap = start/pause, long press = AI -------
+  // G1_TOGGLE pauses without ending the session (transcript/history
+  // kept, resume continues); G1_AI is "More ideas" now. If the
+  // app is paused/not started, G1_AI starts/resumes listening first and
+  // then asks straight away when there is speech to work from; with
+  // nothing heard yet it just starts listening and says so on the lens.
+
+  function toggleListening(): string {
+    if (listening) {
+      pauseListening()
+      showLensFlash("○ Paused")
+      return "paused (session kept)"
+    }
+    const resuming = paused
+    startListening(resuming)
+    showLensFlash(apiKey ? "● Listening" : "No Gemini key yet")
+    return resuming ? "resumed listening" : "started listening"
+  }
+
+  function aiNow(): string {
+    if (thinking) {
+      showLensFlash("● Thinking…")
+      return "already thinking"
+    }
+    const wasListening = listening
+    const resuming = paused
+    if (!listening) startListening(resuming)
+    if (!apiKey) {
+      showLensFlash("No Gemini key yet")
+      return wasListening ? "no Gemini key" : "started listening — no Gemini key"
+    }
+    if (!(totalWords() > 0)) {
+      showLensFlash("● Listening\nNothing heard yet")
+      return wasListening ? "nothing heard yet" : "started listening — nothing heard yet"
+    }
+    showLensFlash("● More ideas…")
+    void requestCard(true)
+    return wasListening ? "more ideas" : (resuming ? "resumed + more ideas" : "started + more ideas")
+  }
+
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    watchNote = command === "G1_TOGGLE" ? toggleListening() : aiNow()
+    pushState()
+  }
+
   function applyBezelCommand(command: BezelCommand): void {
     bezelCount += 1
     lastBezelCommand = command
@@ -882,8 +1041,11 @@ registerMiniapp(async (session) => {
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
-    if (!command) return // not ours: ignore, store nothing
+    const title = data.title ?? ""
+    const content = data.content ?? ""
+    const watchCommand = matchWatchCommand(title, content)
+    const command = watchCommand ? null : matchBezelCommand(title, content)
+    if (!watchCommand && !command) return // not ours: ignore, store nothing
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
       return // duplicate delivery of the same command
     }
@@ -893,9 +1055,17 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (watchCommand) {
+      // Same ~250ms debounce as bezel paging, on its own clock so a
+      // bezel turn just before a button press cannot swallow the press.
+      if (now - lastWatchCommandAt < BEZEL_DEBOUNCE_MS) return
+      lastWatchCommandAt = now
+      applyWatchCommand(watchCommand)
+    } else if (command) {
+      if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
+      lastBezelCommandAt = now
+      applyBezelCommand(command)
+    }
   })
 
   function showCard(id: number): void {
@@ -932,9 +1102,9 @@ registerMiniapp(async (session) => {
     if (cardOnLens && cardPages.length > 1 && page < cardPages.length - 1) {
       setPage(page + 1)
     } else if (listening) {
-      stopListening()
+      pauseListening()
     } else {
-      startListening()
+      startListening(paused)
     }
   }
 
@@ -971,7 +1141,7 @@ registerMiniapp(async (session) => {
     pushState()
   })
   ui.on("request-state", () => pushState())
-  ui.on("start-listening", () => startListening())
+  ui.on("start-listening", () => startListening(paused))
   ui.on("stop-listening", () => stopListening())
   ui.on("more-ideas", () => void requestCard(true))
   ui.on("next-page", () => setPage(page + 1))

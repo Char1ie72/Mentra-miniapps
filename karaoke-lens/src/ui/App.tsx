@@ -40,7 +40,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Karaoke Lens</h1>
-      <p className="muted small">v1.0.0 · lyrics on the lens, in time with the song</p>
+      <p className="muted small">v1.0.1 · lyrics on the lens, in time with the song</p>
       <p className="status">
         {song
           ? `${state.playing ? "▶" : state.finished ? "♪ finished" : "⏸"} ${song.title} — ${song.artist}`
@@ -86,7 +86,8 @@ export function App(): JSX.Element {
           </div>
           <p className="muted small">
             Tap Start as the music starts. Turn your Galaxy Watch bezel
-            to nudge a line forward or back if it drifts.
+            to nudge a line forward or back if it drifts. Watch button:
+            tap = play/pause, long press = restart from the top.
           </p>
           <div className="row">
             <span className="muted small">
@@ -247,13 +248,13 @@ export function App(): JSX.Element {
           : "none yet"}
       </p>
       <p className="muted small">
-        Last bezel command:{" "}
-        {state.lastBezelCommand
-          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-          : "none yet — turn the watch bezel with a song loaded"}
+        Last watch command:{" "}
+        {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — turn the watch bezel, or tap / long-press the watch button"}
         {state.hasNotificationPermission
           ? ""
-          : " · notifications not allowed yet — allow them for Karaoke Lens in Mentra/Android settings, or the bezel can't reach it"}
+          : " · notifications not allowed yet — allow them for Karaoke Lens in Mentra/Android settings, or watch commands can't reach it"}
       </p>
     </div>
   )

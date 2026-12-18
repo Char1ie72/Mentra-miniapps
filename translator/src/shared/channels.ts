@@ -51,11 +51,11 @@ export interface AppState {
   /** Diagnostic: last raw glasses input kind, verbatim, or null. */
   lastInput: string | null
   lastInputAt: number | null
-  /** Diagnostic: last Galaxy Watch bezel command accepted. */
-  lastBezelCommand: "next" | "prev" | "top" | null
-  lastBezelAt: number | null
-  bezelCount: number
-  bezelNote: string
+  /** Diagnostic: last Galaxy Watch command accepted (bezel or button). */
+  lastWatchCommand: "next" | "prev" | "top" | "toggle" | "ai" | null
+  lastWatchAt: number | null
+  watchCount: number
+  watchNote: string
   hasNotificationPermission: boolean
 }
 

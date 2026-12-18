@@ -1,4 +1,4 @@
-# Conversation Summary — Mentra miniapp (prototype v0.2.0)
+# Conversation Summary — Mentra miniapp (v0.2.1)
 
 A Mentra miniapp for display glasses (built/tested against the Even Realities
 G1 profile): it listens to a conversation, transcribes it, and when you end
@@ -13,14 +13,18 @@ typed channel bus (`src/shared/channels.ts`).
 
 ## What it does
 
-- **Start/stop** from the phone UI, or the temple touchpad (the G1 has
-  no physical button):
-  - Single tap: start listening → end & summarise → page through the summary
-  - Swipe up: previous summary page; swipe down: next page (double tap
-    is Mentra's screen-off gesture and is intentionally unused)
-  - Long press: start a fresh conversation
-  - The phone UI shows the last glasses input received, for diagnosing
-    what Mentra delivers from the temples
+- **Start/pause** from the phone UI or your **Galaxy Watch button**
+  (v0.2.1; only the open miniapp receives watch commands, and the
+  phone UI shows the last one):
+  - Watch button tap: start / pause / resume — pausing keeps the
+    transcript and never ends or summarises the conversation, so an
+    accidental tap can't finish a long recording. Ending is still
+    **End & summarise** on the phone.
+  - Watch button long press: summarise so far — an interim summary on
+    the lens (bezel pages it) while the conversation continues.
+  - Temple touchpad, if Mentra delivers it, mirrors the watch button;
+    swipes page the summary (double tap is Mentra's screen-off
+    gesture and is intentionally unused).
 - **Galaxy Watch bezel paging** (v0.2.0): while the summary is on the
   lens, turning the watch bezel pages it (G1 Bezel phone companion posts
   silent `G1_SCROLL_DOWN` / `G1_SCROLL_UP` / `G1_SCROLL_TOP`
@@ -29,8 +33,8 @@ typed channel bus (`src/shared/channels.ts`).
   UI shows the last bezel command, count and notification permission
   status. With no summary showing, a bezel turn only updates that
   diagnostic.
-- While listening, the lens shows status, line count and the latest caption;
-  the phone shows the live transcript with timestamps.
+- While listening, the lens shows status and line count only — never
+  the transcript; the phone shows the live transcript with timestamps.
 - On end, the transcript is sent to Gemini (`gemini-3.5-flash-lite` by
   default, editable in Settings) and the overview is paged on the lens
   (~38 characters × 6 lines per page) and shown in full on the phone with
@@ -51,8 +55,8 @@ typed channel bus (`src/shared/channels.ts`).
    is a good idea) and tap **Save settings**. The key is stored only on the
    phone; it is never bundled with the app and never sent back to the UI
    layer. Leaving the key field blank on later saves keeps the stored key.
-3. Tap **Start listening** (or single-tap a temple), have the
-   conversation, then **End & summarise**.
+3. Tap **Start listening** (or tap the watch button), have the
+   conversation, then **End & summarise** on the phone.
 
 ## Running it
 

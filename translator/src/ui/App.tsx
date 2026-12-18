@@ -80,7 +80,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Translator</h1>
-      <p className="muted small">v1.0.1 · auto-detect · watch bezel paging</p>
+      <p className="muted small">v1.0.2 · auto-detect · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : "Paused"}
         {listening && state.startedAt
@@ -123,7 +123,8 @@ export function App(): JSX.Element {
         indicator, then the translation (with a small language label)
         while the person speaks and for {state.hideSec} seconds after.
         Long translations page by themselves, or turn your Galaxy Watch
-        bezel to page through one. Speech already in{" "}
+        bezel to page through one. Watch button: tap = start/pause
+        listening, long press = show the last translation again. Speech already in{" "}
         {languageName(state.targetLanguage)} is ignored. Controls are
         here on your phone; temple taps may not be delivered by Mentra on
         the G1, so they are not relied on. (Double tap remains Mentra's
@@ -142,12 +143,12 @@ export function App(): JSX.Element {
           : "none yet"}
       </p>
       <p className="muted small">
-        Last bezel command: {state.lastBezelCommand
-          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-          : "none yet — turn the watch bezel while a translation is on the lens"}
+        Last watch command: {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — turn the watch bezel, or tap / long-press the watch button"}
         {state.hasNotificationPermission
           ? ""
-          : " · notifications not allowed yet — allow them for Translator in Mentra/Android settings, or the bezel can't reach it"}
+          : " · notifications not allowed yet — allow them for Translator in Mentra/Android settings, or watch commands can't reach it"}
       </p>
 
       {state.interim && (

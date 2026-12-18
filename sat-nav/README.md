@@ -30,7 +30,10 @@ Install (published): https://char1ie72.github.io/Mentra-miniapps/sat-nav/
    turn counting down in yards under 0.3 miles, then miles.
 4. Turn your **Galaxy Watch bezel** to preview the next/previous turn
    on the lens (marked "preview"); it returns to the current turn by
-   itself after 10 seconds. Bezel top returns immediately.
+   itself after 10 seconds. Bezel top returns immediately. Watch
+   button: **tap** = start/stop navigation — only when a route is
+   already planned on the phone, it never starts a search from the
+   watch — and **long press** = repeat the current instruction.
 5. Miss a turn and it re-routes automatically ("Re-routing…"), at most
    every 20 seconds. **Stop navigation** on the phone when parked;
    arrival shows "⚑ Arrived" on the lens.
@@ -60,9 +63,9 @@ and OSRM (when you plan, start or re-route) — that's how search bias
 and directions work. Recent places, favourites and your last
 destination are stored on the phone only. Location is subscribed only
 while navigating, plus a one-shot fix for search/route start. Nothing
-else is stored or sent anywhere. The bezel bridge reads only the
-G1_SCROLL_* command notifications; all other notifications are ignored
-and never stored.
+else is stored or sent anywhere. The watch bridge reads only
+the G1_SCROLL_* / G1_TOGGLE / G1_AI command notifications; all other
+notifications are ignored and never stored.
 
 ## Develop / publish
 

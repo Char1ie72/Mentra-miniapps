@@ -8,11 +8,15 @@
  *
  * Galaxy Watch bezel paging (v1.1.0): the G1 Bezel phone companion posts
  * silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP (and
- * G1_SCROLL_TOP) when Charlie turns the watch bezel. This miniapp reads
- * phone notifications only to match those command titles — other
+ * G1_SCROLL_TOP) when Charlie turns the watch bezel. Watch button
+ * (v1.1.1, same bridge): a tap posts G1_TOGGLE = refresh tonight's
+ * data/forecast; a long press posts G1_AI = jump to the best target's
+ * guide card (again = next target). This miniapp reads phone
+ * notifications only to match those command titles — other
  * notifications are ignored, never stored, never shown, never sent
  * anywhere. A bezel turn pages the lens and pauses auto-advance
- * briefly, exactly as in Context Lens.
+ * briefly, exactly as in Context Lens. Only the open miniapp receives
+ * watch commands; dedupe/debounce are shared with bezel paging.
  */
 
 import {registerMiniapp, type UIModule} from "@mentra/miniapp/background"
@@ -28,7 +32,7 @@ const STORAGE = {manualLat: "manualLat", manualLon: "manualLon", useManual: "use
 const AUTO_ADVANCE_MS = 8_000
 const AUTO_PAUSE_MS = 30_000
 /** Bezel command notifications are debounced so one turn can't skip pages. */
-const BEZEL_DEBOUNCE_MS = 250
+const WATCH_DEBOUNCE_MS = 250
 /** Seconds auto-advance pauses after a bezel page turn (at least). */
 const BEZEL_PAUSE_SEC = 30
 const NEXT_GESTURES = new Set(["single_tap", "swipe_down", "swipe_forward", "down_swipe", "forward_swipe"])
@@ -36,7 +40,7 @@ const NEXT_GESTURES = new Set(["single_tap", "swipe_down", "swipe_forward", "dow
 // overridden via this SDK, so it is recorded in the diagnostic but unused.
 const PREV_GESTURES = new Set(["swipe_up", "swipe_backward", "up_swipe", "backward_swipe"])
 
-type BezelCommand = "next" | "prev" | "top"
+type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
 
 /**
  * Match a bezel command in a notification, exactly as proven by the
@@ -47,8 +51,10 @@ type BezelCommand = "next" | "prev" | "top"
  *   G1_SCROLL_TOP            -> first page
  * Anything else is not a command and is ignored entirely.
  */
-function matchBezelCommand(title: string, content: string): BezelCommand | null {
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -73,12 +79,17 @@ registerMiniapp(async (session) => {
   let lastPageChangeAt = Date.now()
   let lastInput: string | null = null
   let lastInputAt: number | null = null
-  let lastBezelCommand: BezelCommand | null = null
-  let lastBezelAt: number | null = null
-  let bezelCount = 0
-  let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens note (e.g. "Refreshing…"), then the page returns. */
+  let lensNote = ""
+  let lensNoteTimer: ReturnType<typeof setTimeout> | null = null
+  /** Throttles watch-tap refreshes so taps can't stack fetches. */
+  let lastWatchRefreshAt = 0
   const seenNotificationIds = new Set<string>()
-  let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   let updatedAt: number | null = null
   let weather: WeatherState = {
     status: "idle", error: "", fetchedAt: null, hours: [],
@@ -193,7 +204,22 @@ registerMiniapp(async (session) => {
     return `Nearest listed: ${best.name}, az ${Math.round(best.azNow)}° ${best.compass}, alt ${Math.round(best.altNow)}° (~${Math.round(bestSep)}° away)`
   }
 
+  function showLensNote(text: string): void {
+    lensNote = text
+    if (lensNoteTimer !== null) clearTimeout(lensNoteTimer)
+    lensNoteTimer = setTimeout(() => {
+      lensNoteTimer = null
+      lensNote = ""
+      renderCurrentLens()
+    }, 2500)
+    renderCurrentLens()
+  }
+
   function renderCurrentLens(): void {
+    if (lensNote) {
+      renderLens("Astro Assistant 2", lensNote)
+      return
+    }
     const pages = lensPages()
     lensPage = Math.min(Math.max(lensPage, 0), pages.length - 1)
     const p = pages[lensPage]!
@@ -216,10 +242,10 @@ registerMiniapp(async (session) => {
       headingDeg, headingNearest: headingNearest(),
       lensPage, lensPageCount: lensPages().length, updatedAt,
       autoAdvance, lastInput, lastInputAt,
-      lastBezelCommand,
-      lastBezelAt,
-      bezelCount,
-      bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -573,15 +599,61 @@ registerMiniapp(async (session) => {
   // auto-advance for at least BEZEL_PAUSE_SEC so the chosen page stays
   // put while Charlie reads it.
 
-  function applyBezelCommand(command: BezelCommand): void {
-    bezelCount += 1
-    lastBezelCommand = command
-    lastBezelAt = Date.now()
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
+    if (command === "toggle") {
+      // Watch button tap: refresh tonight's data/forecast (same as the
+      // phone Refresh button). Throttled so repeated taps can't stack
+      // GPS/weather fetches; auto-advance pauses so the refreshed page
+      // stays put to be read.
+      const now = Date.now()
+      autoPausedUntil = now + Math.max(AUTO_PAUSE_MS, BEZEL_PAUSE_SEC * 1000)
+      if (now - lastWatchRefreshAt < 5000) {
+        watchNote = "refresh already running"
+        showLensNote("Refreshing tonight…")
+        push()
+        return
+      }
+      lastWatchRefreshAt = now
+      watchNote = "refreshing tonight + forecast"
+      showLensNote("Refreshing tonight…")
+      void refresh()
+      push()
+      return
+    }
+    if (command === "ai") {
+      // Watch button long press: jump to the best target's guide card;
+      // pressing again while on a guide card steps to the next target
+      // (cycling the top 5). Auto-advance pauses to read it.
+      computeTonight()
+      if (targets.length === 0) {
+        watchNote = "no targets well placed tonight"
+        showLensNote("No targets well placed tonight")
+        push()
+        return
+      }
+      const guidePage = 3
+      const topCount = Math.min(targets.length, 5)
+      const current = targets.findIndex((t) => t.id === selectedId)
+      const index =
+        lensPage === guidePage && current >= 0 && current < topCount
+          ? (current + 1) % topCount
+          : 0
+      selectedId = targets[index]!.id
+      lensPage = guidePage
+      lastPageChangeAt = Date.now()
+      autoPausedUntil = Date.now() + Math.max(AUTO_PAUSE_MS, BEZEL_PAUSE_SEC * 1000)
+      watchNote = `target ${index + 1}/${topCount}: ${targets[index]!.name}`
+      push()
+      return
+    }
     const count = lensPages().length
     const target =
       command === "next" ? lensPage + 1 : command === "prev" ? lensPage - 1 : 0
     const wrapped = ((target % count) + count) % count
-    bezelNote = `page ${wrapped + 1}/${count}`
+    watchNote = `page ${wrapped + 1}/${count}`
     // Pause auto-advance for at least BEZEL_PAUSE_SEC after a bezel turn
     // (never shorten the existing manual pause).
     const pauseMs = Math.max(AUTO_PAUSE_MS, BEZEL_PAUSE_SEC * 1000)
@@ -589,7 +661,7 @@ registerMiniapp(async (session) => {
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    const command = matchWatchCommand(data.title ?? "", data.content ?? "")
     if (!command) return // not ours: ignore, store nothing
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) {
       return // duplicate delivery of the same command
@@ -600,9 +672,9 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
+    lastWatchCommandAt = now
+    applyWatchCommand(command)
   })
 
   // ---- UI commands --------------------------------------------------------

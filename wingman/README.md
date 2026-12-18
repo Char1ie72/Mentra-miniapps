@@ -9,7 +9,10 @@ actually say, and one useful fact.
 
 1. Open Wingman in Mentra, paste your free Gemini API key in Settings
    (same key as your other lens apps; stored only on your phone).
-2. Tap **Start listening**. The lens shows only a listening indicator —
+2. Tap **Start listening** on the phone, or tap your **Galaxy Watch
+   button** (v1.1.2): watch tap = start/pause/resume (pausing keeps
+   the session), watch long press = **More ideas** now. Only the open
+   miniapp receives watch commands; the phone UI shows the last one. The lens shows only a listening indicator —
    no transcript, no tap instructions.
 3. Every ~40 seconds (Settings: 30/40/45/60), if at least 25 new words
    have been heard, one Gemini request makes a card. **More ideas**
@@ -59,5 +62,5 @@ https://char1ie72.github.io/Mentra-miniapps/wingman/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.wingman` · v1.0.0 · 17 December 2026.
+Package: `io.github.char1ie72.wingman` · v1.1.2.
 No API key is bundled with this app.

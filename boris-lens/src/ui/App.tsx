@@ -61,7 +61,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Boris Lens</h1>
-      <p className="muted small">v1.1.0 · say "Hey Boris", answer on the lens</p>
+      <p className="muted small">v1.1.1 · say "Hey Boris", answer on the lens</p>
       <p className="status">
         {listening
           ? state.wakeState === "waiting"
@@ -114,7 +114,10 @@ export function App(): JSX.Element {
         is ignored. After an answer you have about 20 seconds to ask
         a follow-up without the wake word, and follow-ups keep
         context, so "and in miles?" works. Turn your Galaxy Watch
-        bezel to page a long answer. It never listens by itself, and
+        bezel to page a long answer. Watch button: tap = start/pause
+        listening, long press = ask now (next speech needs no wake
+        phrase, or answers a collected question straight away). It
+        never listens by itself, and
         "Hey Boris" can't launch it while it's closed — open it here
         first.
       </p>
@@ -136,12 +139,12 @@ export function App(): JSX.Element {
           : "none yet"}
       </p>
       <p className="muted small">
-        Last bezel command: {state.lastBezelCommand
-          ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-          : "none yet — turn the watch bezel while an answer is on the lens"}
+        Last watch command: {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — turn the watch bezel, or tap / long-press the watch button"}
         {state.hasNotificationPermission
           ? ""
-          : " · notifications not allowed yet — allow them for Boris Lens in Mentra/Android settings, or the bezel can't reach it"}
+          : " · notifications not allowed yet — allow them for Boris Lens in Mentra/Android settings, or watch commands can't reach it"}
       </p>
 
       <section>

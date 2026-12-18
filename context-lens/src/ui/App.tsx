@@ -54,9 +54,9 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Context Lens</h1>
-      <p className="muted small">v1.1.0 · watch bezel paging</p>
+      <p className="muted small">v1.1.1 · watch bezel + button</p>
       <p className="status">
-        {listening ? "● Listening" : "Paused"}
+        {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking of a card…" : ""}
         {listening && state.startedAt
           ? ` · since ${new Date(state.startedAt).toLocaleTimeString("en-GB")}`
@@ -87,7 +87,7 @@ export function App(): JSX.Element {
             className="primary"
             onClick={() => mentra.send("start-listening", {})}
           >
-            ▶ Start listening
+            {state.paused ? "▶ Resume listening" : "▶ Start listening"}
           </button>
         ) : (
           <button
@@ -96,6 +96,14 @@ export function App(): JSX.Element {
             onClick={() => mentra.send("stop-listening", {})}
           >
             ■ Stop listening
+          </button>
+        )}
+        {state.paused && (
+          <button
+            type="button"
+            onClick={() => mentra.send("stop-listening", {})}
+          >
+            ■ Stop
           </button>
         )}
         <button
@@ -108,7 +116,7 @@ export function App(): JSX.Element {
       </div>
       <p className="muted small">
         Context Lens only listens while switched on — it never starts by
-        itself. Controls are here on your phone: Start/Stop listening,
+        itself. Controls are on your phone and your watch: tap the watch button to start/pause (pausing keeps the session, tapping again resumes), long-press it for Deepen now straight away, or use Start/Stop listening here,
         Deepen now, and Show on lens on any card below. The lens only
         ever shows a listening/paused indicator or a card (card pages
         turn by themselves every {state.cardShowSec} seconds, then the
@@ -132,6 +140,11 @@ export function App(): JSX.Element {
         {state.hasNotificationPermission
           ? ""
           : " · notifications not allowed yet — allow them for Context Lens in Mentra/Android settings, or the bezel can't reach it"}
+      </p>
+      <p className="muted small">
+        Last watch command: {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — tap the watch button (start/pause) or long-press it (Deepen now) while this app is open"}
       </p>
 
       {state.cards.length > 0 && (

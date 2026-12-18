@@ -13,6 +13,12 @@
  * are bundled in this app or its source. If only plain (unsynced)
  * lyrics exist, lines auto-scroll at an adjustable pace.
  *
+ * Watch button (same G1 Bezel notification bridge): a tap posts
+ * G1_TOGGLE = play/pause the lyrics timer (same as phone Start/Pause);
+ * a long press posts G1_AI = restart the song from the top. Only the
+ * open miniapp receives these; dedupe/debounce are shared with the
+ * bezel nudge. With no song loaded both show "Pick a song on phone".
+ *
  * Background JSContext lessons applied: no URLSearchParams (query
  * strings built by hand), explicit User-Agent on fetches, timeouts
  * on every request, and search state always recovers on error.
@@ -32,12 +38,12 @@ import type {
 } from "../shared/channels"
 
 const LRCLIB = "https://lrclib.net/api"
-const USER_AGENT = "KaraokeLens/1.0.0 (Mentra G1 miniapp; personal use)"
+const USER_AGENT = "KaraokeLens/1.0.1 (Mentra G1 miniapp; personal use)"
 const LENS_WIDTH = 46
 const TICK_MS = 250
 /** Bezel nudge holds auto-advance this long (position frozen). */
 const BEZEL_HOLD_MS = 4000
-const BEZEL_DEBOUNCE_MS = 250
+const WATCH_DEBOUNCE_MS = 250
 const DEFAULT_PACE_SEC = 4
 const MIN_PACE_SEC = 2
 const MAX_PACE_SEC = 10
@@ -107,10 +113,12 @@ function plainToLines(text: string, paceSec: number): LyricLine[] {
     .map((text, i) => ({t: i * paceSec, text}))
 }
 
-type BezelCommand = "next" | "prev" | "top"
+type WatchCommand = "next" | "prev" | "top" | "toggle" | "ai"
 
-function matchBezelCommand(title: string, content: string): BezelCommand | null {
+function matchWatchCommand(title: string, content: string): WatchCommand | null {
   const haystack = `${title} ${content}`.toUpperCase()
+  if (haystack.includes("G1_TOGGLE")) return "toggle"
+  if (haystack.includes("G1_AI")) return "ai"
   if (haystack.includes("G1_SCROLL_TOP")) return "top"
   if (haystack.includes("G1_SCROLL_DOWN") || haystack.includes("G1 NEXT")) return "next"
   if (haystack.includes("G1_SCROLL_UP") || haystack.includes("G1 PREV")) return "prev"
@@ -150,12 +158,15 @@ registerMiniapp(async (session) => {
   let notice = ""
   let lastInput: string | null = null
   let lastInputAt: number | null = null
-  let lastBezelCommand: BezelCommand | null = null
-  let lastBezelAt: number | null = null
-  let bezelCount = 0
-  let bezelNote = ""
+  let lastWatchCommand: WatchCommand | null = null
+  let lastWatchAt: number | null = null
+  let watchCount = 0
+  let watchNote = ""
+  /** Brief lens note (e.g. "Pick a song on phone"), then lyrics return. */
+  let lensNote = ""
+  let lensNoteTimer: ReturnType<typeof setTimeout> | null = null
   const seenNotificationIds = new Set<string>()
-  let lastBezelCommandAt = 0
+  let lastWatchCommandAt = 0
   let searchToken = 0
 
   function positionSec(): number {
@@ -184,10 +195,10 @@ registerMiniapp(async (session) => {
       notice,
       lastInput,
       lastInputAt,
-      lastBezelCommand,
-      lastBezelAt,
-      bezelCount,
-      bezelNote,
+      lastWatchCommand,
+      lastWatchAt,
+      watchCount,
+      watchNote,
       hasNotificationPermission: session.phone.notifications.hasPermission,
     }
   }
@@ -224,11 +235,35 @@ registerMiniapp(async (session) => {
     return line.text.length > 0 ? line.text : "♪ ♪ ♪"
   }
 
+  function clearLensNote(): void {
+    lensNote = ""
+    if (lensNoteTimer !== null) {
+      clearTimeout(lensNoteTimer)
+      lensNoteTimer = null
+    }
+  }
+
+  function showLensNote(text: string): void {
+    lensNote = text
+    if (lensNoteTimer !== null) clearTimeout(lensNoteTimer)
+    lensNoteTimer = setTimeout(() => {
+      lensNoteTimer = null
+      lensNote = ""
+      renderLensNow()
+    }, 2500)
+    renderLensNow()
+  }
+
   /**
-   * Lens: song header, current line prominent (up to 3 wrapped
-   * lines), next line below as context. No tap instructions.
+   * Lens: song header (with ▶ playing / ❚❚ paused), current line
+   * prominent (up to 3 wrapped lines), next line below as context.
+   * No tap instructions.
    */
   function renderLensNow(): void {
+    if (lensNote) {
+      renderLens("Karaoke Lens", lensNote)
+      return
+    }
     if (error && !song) {
       renderLens("Karaoke Lens", error)
       return
@@ -240,7 +275,7 @@ registerMiniapp(async (session) => {
       )
       return
     }
-    const header = `♪ ${song.title} — ${song.artist}`
+    const header = `♪ ${song.title} — ${song.artist}${finished ? "" : playing ? " ▶" : " ❚❚ paused"}`
     if (finished) {
       renderLens(header, "♪ The end — encore?\nPick another song on your phone.")
       return
@@ -250,7 +285,7 @@ registerMiniapp(async (session) => {
       const firstWrapped = wrapText(first, LENS_WIDTH).slice(0, 2)
       renderLens(
         header,
-        [playing ? "♪ intro…" : "♪ ready — tap Start as the music starts", "", ...firstWrapped].join(
+        [playing ? "♪ intro…" : "♪ ready", "", ...firstWrapped].join(
           "\n",
         ),
       )
@@ -309,6 +344,7 @@ registerMiniapp(async (session) => {
 
   function play(): void {
     if (!song || lines.length === 0) return
+    clearLensNote()
     if (finished) restart()
     playing = true
     finished = false
@@ -322,6 +358,7 @@ registerMiniapp(async (session) => {
 
   function pause(): void {
     if (!playing) return
+    clearLensNote()
     basePos = positionSec()
     playing = false
     holdUntil = 0
@@ -331,6 +368,7 @@ registerMiniapp(async (session) => {
   }
 
   function restart(): void {
+    clearLensNote()
     basePos = 0
     baseWallTime = Date.now()
     holdUntil = 0
@@ -433,6 +471,7 @@ registerMiniapp(async (session) => {
   }
 
   function loadTrack(track: LrclibTrack): void {
+    clearLensNote()
     const syncedLines = track.syncedLyrics ? parseSyncedLyrics(track.syncedLyrics) : []
     const plain = track.plainLyrics ?? ""
     if (syncedLines.length > 0) {
@@ -505,6 +544,7 @@ registerMiniapp(async (session) => {
   }
 
   function loadPasted(title: string, text: string): void {
+    clearLensNote()
     const pasted = plainToLines(text, paceSec)
     if (pasted.length === 0) {
       error = "Paste some lyrics first — one line per row."
@@ -569,27 +609,53 @@ registerMiniapp(async (session) => {
 
   // ---- bezel / glasses input ----------------------------------------------
 
-  function applyBezelCommand(command: BezelCommand): void {
-    bezelCount += 1
-    lastBezelCommand = command
-    lastBezelAt = Date.now()
+  function applyWatchCommand(command: WatchCommand): void {
+    watchCount += 1
+    lastWatchCommand = command
+    lastWatchAt = Date.now()
     if (!song || lines.length === 0) {
-      bezelNote = "no song loaded"
+      watchNote = "no song loaded"
+      if (command === "toggle" || command === "ai") {
+        showLensNote("Pick a song on phone")
+      }
+      pushState()
+      return
+    }
+    if (command === "toggle") {
+      // Watch button tap: play/pause, same as phone Start/Pause
+      // (play() restarts first if the song had finished).
+      if (playing) {
+        pause()
+        watchNote = "paused"
+      } else {
+        const wasFinished = finished
+        play()
+        watchNote = wasFinished ? "restarted and playing" : "playing"
+      }
+      pushState()
+      return
+    }
+    if (command === "ai") {
+      // Watch button long press: restart from the top. Playing state is
+      // kept — a playing song keeps playing, a paused one stays paused
+      // at the top ready to start.
+      restart()
+      watchNote = playing ? "restarted from top (playing)" : "restarted from top (paused)"
       pushState()
       return
     }
     if (command === "top") {
       restart()
-      bezelNote = "restarted"
+      watchNote = "restarted"
     } else {
       nudgeLine(command === "next" ? 1 : -1)
-      bezelNote = `line ${currentLine + 1}/${lines.length}`
+      watchNote = `line ${currentLine + 1}/${lines.length}`
     }
     pushState()
   }
 
   session.phone.notifications.on((data) => {
-    const command = matchBezelCommand(data.title ?? "", data.content ?? "")
+    const command = matchWatchCommand(data.title ?? "", data.content ?? "")
     if (!command) return
     if (data.notificationId && seenNotificationIds.has(data.notificationId)) return
     if (data.notificationId) {
@@ -597,9 +663,9 @@ registerMiniapp(async (session) => {
       seenNotificationIds.add(data.notificationId)
     }
     const now = Date.now()
-    if (now - lastBezelCommandAt < BEZEL_DEBOUNCE_MS) return
-    lastBezelCommandAt = now
-    applyBezelCommand(command)
+    if (now - lastWatchCommandAt < WATCH_DEBOUNCE_MS) return
+    lastWatchCommandAt = now
+    applyWatchCommand(command)
   })
 
   function recordInput(kind: string): void {

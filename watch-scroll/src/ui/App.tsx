@@ -64,9 +64,10 @@ export function App(): JSX.Element {
         </button>
       </div>
       <p className="muted small">
-        These buttons test the lens. The real test is your watch: MacroDroid
-        buttons posting notifications titled G1_SCROLL_DOWN (next) and
-        G1_SCROLL_UP (previous). See the README for the exact macro setup.
+        These buttons test the lens. The real test is your watch: bezel
+        notifications titled G1_SCROLL_DOWN (next) and G1_SCROLL_UP
+        (previous), watch button tap G1_TOGGLE (back to first page) and
+        long press G1_AI (next page). v1.0.1.
       </p>
 
       <section>
@@ -79,6 +80,11 @@ export function App(): JSX.Element {
           {state.lastInput
             ? `${state.lastInput} at ${state.lastInputAt ? fmtTime(state.lastInputAt) : ""}`
             : "none yet"}
+          <br />
+          Last watch command:{" "}
+          {state.lastWatchCommand
+            ? `${state.lastWatchCommand} at ${state.lastWatchAt ? fmtTime(state.lastWatchAt) : ""} · ${state.watchNote}`
+            : "none yet — turn the watch bezel, or tap / long-press the watch button"}
         </p>
         {state.recentNotifications.length === 0 ? (
           <p className="muted small">

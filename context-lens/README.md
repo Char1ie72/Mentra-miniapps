@@ -17,17 +17,21 @@ Cards are kept in the phone app so you can re-read or share them
 afterwards.
 
 It **never listens by default**. Listening starts only when you tap
-Start in the phone app, the lens and phone app always show whether it
-is listening or paused, and stopping is one tap in the phone app.
-Controls are phone-based: on the G1, Mentra may not deliver temple
-taps to the miniapp at all, so nothing relies on them.
+Start in the phone app or tap your **Galaxy Watch button** (v1.1.1:
+watch tap = start/pause/resume, pausing keeps the session; watch long
+press = **Deepen now**; only the open miniapp receives watch commands,
+and the phone UI shows the last one). The lens and phone app always
+show whether it is listening or paused, and stopping is one tap in
+the phone app. Temple taps are not relied on: Mentra may not deliver
+them to the miniapp at all on the G1.
 
 ## Load it from scratch (Windows, relay route)
 
-This is v1.1.0 of "Context Lens". It **replaces Context Lens in
+This is v1.1.1 of "Context Lens". It **replaces Context Lens in
 place** (same app/package as earlier versions), so your saved Gemini
 key and settings on the phone carry over — nothing to re-enter.
-New in v1.1.0: **Galaxy Watch bezel paging**. With the G1 Bezel app
+New in v1.1.1: **Galaxy Watch button** — tap to start/pause/resume,
+long-press for Deepen now (see above). From v1.1.0: **Galaxy Watch bezel paging**. With the G1 Bezel app
 open on your watch (and its phone companion installed, as for the
 Watch Scroll Test), turning the bezel pages the card on the lens.
 Once this version is installed and bezel paging works here, you can
@@ -64,7 +68,7 @@ so only one relay runs at a time.
 that Windows doesn't have), and the LAN QR route can be blocked by
 firewall/antivirus. Use Mentra's relay instead:
 
-1. Extract `context-lens-v1.1.0-source.zip` in Downloads on your PC.
+1. Extract `context-lens-v1.1.1-source.zip` in Downloads on your PC.
    It contains one tidy `context-lens` folder.
 2. Open PowerShell in that `context-lens` folder — the one with
    `package.json` directly inside it — and run:

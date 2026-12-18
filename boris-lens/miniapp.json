@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Say \"Hey Boris\" and ask a question out loud, get a brief answer on your glasses lens. Other conversation is ignored. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer.",
+  "description": "Say \"Hey Boris\" and ask a question out loud, get a brief answer on your glasses lens. Other conversation is ignored. Powered by Gemini with a Boris persona using your own free API key \u2014 not literally Boris, and no access to email or calendar. Turn your Galaxy Watch bezel to page a long answer. Watch button tap starts/pauses listening; long press asks now without the wake phrase.",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -17,7 +17,7 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Optional glasses input if Mentra delivers it; controls are phone-based (Start/Stop) and answer paging is by Galaxy Watch bezel.",
+      "description": "Optional glasses input if Mentra delivers it; controls are phone- and watch-button-based (tap start/pause, long press ask now) and answer paging is by Galaxy Watch bezel.",
       "level": "OPTIONAL",
       "type": "BUTTON"
     }
@@ -33,12 +33,12 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through a long answer on the lens from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "description": "Receives Galaxy Watch bezel page-turn commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP, so you can page through a long answer on the lens from your watch. G1_TOGGLE (watch button tap: start/pause listening) and G1_AI (watch button long press: ask now) are also acted on. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
       "required": true,
       "type": "READ_NOTIFICATIONS"
     }
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.1.0"
+  "version": "1.1.1"
 }

@@ -14,9 +14,9 @@ forecast. Astronomy is computed on-device.
 
 ## Load it from scratch (Windows, relay route)
 
-This is a brand-new miniapp ("Astro Assistant 2", v1.1.0) with every fix
+This is a brand-new miniapp ("Astro Assistant 2", v1.1.1) with every fix
 built in — phone-UI scrolling, tap controls, auto-paging, and Galaxy
-Watch bezel paging (v1.1.0). It installs
+Watch bezel paging (v1.1.0) and watch-button control (v1.1.1). It installs
 alongside the old Astro Assistant, so there's no extracting over old
 folders. Once it's working you can remove the old Astro Assistant from
 Mentra and delete its old folder on the PC.
@@ -59,8 +59,11 @@ firewall/antivirus. Use Mentra's relay instead:
 Lens pages turn themselves every 8 seconds (auto-page, on by default;
 pauses 30 seconds after you page manually), cycling through all pages.
 Turning the Galaxy Watch bezel pages the lens too (auto-page pauses
-30 seconds after a bezel turn); the phone UI shows the last bezel
-command received and whether notification access is granted.
+30 seconds after a bezel turn); the phone UI shows the last watch command
+received and whether notification access is granted. Watch button:
+**tap** (`G1_TOGGLE`) = refresh tonight's data/forecast, **long press**
+(`G1_AI`) = jump to the best target's guide card (again = next target,
+cycling the top 5).
 Temple touchpad: single tap = next page, long press = refresh, triple
 tap = auto-page on/off. Double tap is Mentra's screen-off gesture on
 the G1 and cannot be overridden, so it is intentionally unused. The phone UI shows the last glasses input received,

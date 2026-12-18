@@ -4,6 +4,7 @@ import type {AppState} from "../shared/channels"
 const STATUS_LABEL: Record<AppState["status"], string> = {
   idle: "Ready",
   listening: "Listening…",
+  paused: "Paused (kept)",
   summarising: "Summarising…",
   done: "Summary ready",
   error: "Needs attention",
@@ -35,6 +36,7 @@ export function App(): JSX.Element {
   }
 
   const listening = state.status === "listening"
+  const paused = state.status === "paused"
   const busy = state.status === "summarising"
   const hasTranscript = state.lines.length > 0
 
@@ -48,10 +50,10 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Conversation Summary</h1>
-      <p className="muted small">v0.2.0 · watch bezel paging</p>
+      <p className="muted small">v0.2.1 · watch bezel + button</p>
       <p className="status">
         {STATUS_LABEL[state.status]}
-        {listening && state.startedAt
+        {(listening || paused) && state.startedAt
           ? ` · started ${new Date(state.startedAt).toLocaleTimeString("en-GB")}`
           : ""}
         {hasTranscript ? ` · ${state.lines.length} lines` : ""}
@@ -73,18 +75,19 @@ export function App(): JSX.Element {
             disabled={busy}
             onClick={() => mentra.send("start-listening", {})}
           >
-            ▶ Start listening
+            {paused ? "▶ Resume listening" : "▶ Start listening"}
           </button>
-        ) : (
+        ) : null}
+        {(listening || paused) && (
           <button
             type="button"
-            className="primary"
+            className={listening ? "primary" : undefined}
             onClick={() => mentra.send("stop-and-summarise", {})}
           >
             ■ End &amp; summarise
           </button>
         )}
-        {hasTranscript && !listening && (
+        {hasTranscript && !listening && !paused && (
           <button
             type="button"
             disabled={busy}
@@ -95,13 +98,13 @@ export function App(): JSX.Element {
         )}
       </div>
       <p className="muted small">
-        Controls are here on your phone: Start listening and End &amp;
-        summarise. While the summary is on the lens, turning your Galaxy
-        Watch bezel turns its pages. On the glasses (temple touchpad), if
-        Mentra delivers them: single tap starts / ends, then pages
-        through the summary; long press starts a fresh conversation.
-        Double tap is Mentra's screen-off gesture, so it is intentionally
-        unused.
+        Controls are on your phone and your watch: tap the watch button
+        to start/pause/resume (pausing keeps the transcript — it never
+        ends the conversation), long-press it to summarise so far
+        without ending, or use Start / End &amp; summarise here. While a
+        summary is on the lens, turning your Galaxy Watch bezel turns
+        its pages. The lens shows status and summaries only, never the
+        transcript.
       </p>
       <p className="muted small">
         Last glasses input: {state.lastInput
@@ -116,6 +119,18 @@ export function App(): JSX.Element {
           ? ""
           : " · notifications not allowed yet — allow them for Conversation Summary in Mentra/Android settings, or the bezel can't reach it"}
       </p>
+      <p className="muted small">
+        Last watch command: {state.lastWatchCommand
+          ? `${state.lastWatchCommand} at ${new Date(state.lastWatchAt ?? 0).toLocaleTimeString("en-GB")} · ${state.watchCount} received · ${state.watchNote}`
+          : "none yet — tap the watch button (start/pause) or long-press it (summarise so far) while this app is open"}
+      </p>
+
+      {state.interimSummary && (
+        <section>
+          <h2>Interim summary (conversation kept)</h2>
+          <pre className="summary">{state.interimSummary}</pre>
+        </section>
+      )}
 
       {state.summary && (
         <section>

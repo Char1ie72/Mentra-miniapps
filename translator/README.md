@@ -23,7 +23,9 @@ Install (published): https://char1ie72.github.io/Mentra-miniapps/translator/
   Comfortable 38 / Dense 46 / Maximum 52).
 - Galaxy Watch bezel paging via the G1 Bezel companion's silent
   `G1_SCROLL_DOWN` / `G1_SCROLL_UP` notifications (same bridge as Context
-  Lens). Other notifications are ignored, never stored.
+  Lens). Watch button: tap (`G1_TOGGLE`) = start/pause listening, long
+  press (`G1_AI`) = show the last translation again. Other notifications
+  are ignored, never stored.
 - Phone UI: Start/Stop, live interim, translation history (newest first,
   Show on lens / Share), Settings (target language, seconds per page,
   density), translation counter, last-input / last-bezel diagnostics.
