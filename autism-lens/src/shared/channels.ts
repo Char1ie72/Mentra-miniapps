@@ -16,19 +16,25 @@ export interface InfoCard {
   at: number
   /** "They may mean: ..." line, shown first on the lens and phone. */
   title: string
-  /** Plain likely meaning or need (lens page 1). A possibility, never
-   *  a claim about what the person feels. */
+  /** Plain likely meaning or need (lens page 1, with Say). A
+   *  possibility, never a claim about what the person feels. */
   mean: string
-  /** One clear, calm, exact line the wearer could say (lens page 2). */
+  /** One clear, calm, exact line the wearer could say (lens page 1,
+   *  with the meaning, so it can be used without paging). */
   say: string
+  /** Deeper reading: specific cues and what would confirm/rule out
+   *  the interpretation (lens page 2). */
+  why: string
+  /** Alternative exact phrasing if Say does not fit (lens page 3). */
+  alt: string
   /** What to avoid, or watch for, right now (lens page 3). */
   avoid: string
   /** Checking question to ask the person when unsure (lens page 3).
    *  Empty when the reading is confident enough not to need one. */
   check: string
-  /** "High|Medium|Low — short reason" (lens page 3). */
+  /** "High|Medium|Low — short reason" (last lens page). */
   confidence: string
-  /** Say/Avoid/Check/Confidence lines, pre-formatted for the phone
+  /** Say/Why/Alt/Avoid/Check/Confidence lines, pre-formatted for the phone
    *  history and sharing (the title carries the meaning line). */
   body: string
 }

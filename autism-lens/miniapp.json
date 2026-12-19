@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Communication support for a non-autistic wearer talking with autistic people. Listens only when you start it and shows short lens cards: what they may mean or need, one clear calm line you could say, and what to avoid or watch for, with a confidence level and a checking question when unsure. It never diagnoses and never claims to know how someone feels. Turn your Galaxy Watch bezel to page; watch tap starts/pauses, long press asks for help now. Uses your own free Gemini API key. Heard words and cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
+  "description": "Communication support for a non-autistic wearer talking with autistic people. Listens only when you start it and shows lens cards whose first page puts what they may mean or need and one clear calm line you could say together for a fast response, with deeper pages after: why, an alternative phrasing, what to avoid or watch for, a confidence level and a checking question when unsure. It never diagnoses and never claims to know how someone feels. Turn your Galaxy Watch bezel to page; watch tap starts/pauses, long press asks for help now. Uses your own free Gemini API key. Heard words and cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -40,5 +40,5 @@
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

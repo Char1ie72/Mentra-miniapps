@@ -2,10 +2,11 @@
 
 Mentra miniapp for Even Realities G1 glasses. Communication support
 for a non-autistic wearer talking with autistic people. It listens —
-only when you start it — and shows short cards on the lens: what the
-other person may mean or need, one clear calm line you could say, and
-what to avoid or watch for, with a confidence level and a checking
-question when unsure.
+only when you start it — and shows cards on the lens whose first page
+puts what the other person may mean or need and one clear calm line
+you could say together, for a fast response, with deeper pages after:
+why, an alternative phrasing, what to avoid or watch for, a confidence
+level and a checking question when unsure.
 
 ## How it works
 
@@ -23,30 +24,40 @@ question when unsure.
    starts listening by itself). Only the open miniapp receives watch
    commands; the phone UI shows the last one. The lens shows only a
    listening indicator — no transcript, no tap instructions.
-3. On a pause in speech (Fast pace: 1.8s pause, at least 8 new words,
-   at most one automatic check every 15s; Normal pace is slower), one
+3. On a pause in speech (Fast pace: 1.3s pause, at least 6 new words,
+   at most one automatic check every 11s; Normal pace is slower), one
    Gemini request checks the latest ~90 seconds / ~120 words. If the
    exchange already seems clear, no card is shown. **Help now** forces
    a best-effort card straight away.
-4. Card on the lens, three pages (bezel turns pages; pages also
-   auto-advance, default 10s/page, then the card auto-hides):
+4. Card on the lens (bezel turns pages; pages also auto-advance,
+   default 10s/page, Fast caps a page at 9s, then the card auto-hides).
+   Page 1 is the fast page — meaning and line to say together, no
+   paging needed to act. Depth follows:
 
    ```text
-   They may mean:
-   A direct answer is wanted, not
-   reassurance or small talk.   ·1/3
+   They may mean: A direct answer
+   is wanted, not reassurance.
+   Say: The plan is: we leave at
+   six. Nothing else changes.   ·1/4
 
-   Say:
-   The plan is: we leave at six.
-   Nothing else changes.        ·2/3
+   Why:
+   Brief, repeated wording may
+   point to needing the concrete
+   plan, not comfort. A direct
+   answer settles it; more hints
+   may add load.                ·2/4
 
+   Also could say: We leave at
+   six. I will tell you if that
+   changes.
    Avoid/watch:
    Vague hints or several
-   questions at once.
+   questions at once.           ·3/4
+
    Check: Have I understood
    that right?
    Confidence: Medium — wording
-   was brief.                   ·3/3
+   was brief.                   ·4/4
    ```
 
 5. The phone UI shows recent help cards (memory-only, auto-deleting —
@@ -86,11 +97,11 @@ question when unsure.
   notes, if set) go to Google Gemini using your key each time a card
   is checked. Nothing is sent while paused. Free-tier Gemini data
   terms apply to what is sent.
-- Request maths: Fast pace is at most ~4 requests/minute of solid
+- Request maths: Fast pace is at most ~5 requests/minute of solid
   talking (usually far fewer, and clear exchanges still cost the
   check that decided no card was needed). Each check is one request.
   A rate limit (429) backs checks off automatically, Help now
-  included. Requests time out after 20 seconds, and a card that
+  included. Requests time out after 15 seconds, and a card that
   arrives after the conversation has moved on is dropped rather than
   shown late.
 
@@ -104,11 +115,11 @@ https://char1ie72.github.io/Mentra-miniapps/autism-lens/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.autism_lens` · v1.0.0.
+Package: `io.github.char1ie72.autism_lens` · v1.1.0.
 No API key is bundled with this app. Icon is the same placeholder
 icon as Wingman/Context Lens (they are identical files).
 
-## Privacy (v1.0.0)
+## Privacy (v1.1.0)
 
 Heard words are never shown or saved. They stay in memory only,
 auto-delete after the Settings retention time (default 10 minutes;

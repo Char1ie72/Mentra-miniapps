@@ -62,7 +62,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Autism Lens</h1>
-      <p className="muted small">v1.0.0 · communication support · watch bezel + button</p>
+      <p className="muted small">v1.1.0 · communication support · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking how to help…" : ""}
@@ -74,10 +74,10 @@ export function App(): JSX.Element {
         Gemini requests this session: {state.requestCount} · new speech
         since last check: {state.newWords} words ·{" "}
         {state.pace === "fast"
-          ? "Fast pace: checks on a short pause, at most every 15s"
+          ? "Fast pace: checks on a 1.3s pause, at most every 11s"
           : `Normal pace: checks every ${state.intervalSec}s`}{" "}
         · card pages show on the lens for {state.cardShowSec}s each
-        (Fast caps a page at 10s), auto-advancing, then the card
+        (Fast caps a page at 9s), auto-advancing, then the card
         auto-hides
       </p>
 
@@ -143,9 +143,11 @@ export function App(): JSX.Element {
         (Double tap remains Mentra's screen-off gesture.)
       </p>
       <p className="muted small">
-        Each card has three pages: what they may mean or need, one
-        clear calm line you could say, then what to avoid or watch for
-        with a confidence level and a checking question when unsure.
+        Page 1 of each card puts what they may mean and one clear
+        calm line you could say together, so you can act straight
+        away. Deeper pages follow: why (the cues behind the reading),
+        an alternative phrasing, what to avoid or watch for, and a
+        confidence level with a checking question when unsure.
         Cards are possibilities, not facts about how someone feels —
         the person themselves is the authority, so check with them.
         Automatic checks stay quiet when the exchange already seems
@@ -333,8 +335,8 @@ export function App(): JSX.Element {
         <label>
           Pace
           <select value={paceInput} onChange={(e) => setPaceInput(e.target.value as "fast" | "normal")}>
-            <option value="fast">Fast — on a 1.8s pause, at most every 15s (default)</option>
-            <option value="normal">Normal — on a 2.5s pause, slower, fewer requests</option>
+            <option value="fast">Fast — on a 1.3s pause, at most every 11s (default)</option>
+            <option value="normal">Normal — on a 2.0s pause, slower, fewer requests</option>
           </select>
         </label>
         <label>
@@ -375,12 +377,12 @@ export function App(): JSX.Element {
           only the latest ~90 seconds / ~120 words heard (plus your
           &quot;What helps this person&quot; notes, if set) are sent to
           Google Gemini using your key each time a card is checked —
-          only when at least 8 new words have been heard, or when you
+          only when at least 6 new words have been heard, or when you
           tap Help now. Nothing is sent while paused, heard words are
           never stored, and they are cleared when you stop. Help cards
           are memory-only too and auto-delete on the retention setting
           above. Each check is one request against your free-tier
-          allowance; Fast pace is at most ~4 a minute while talking,
+          allowance; Fast pace is at most ~5 a minute while talking,
           usually far fewer, and a rate limit backs checks off
           automatically.
         </p>
