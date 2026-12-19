@@ -62,7 +62,7 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <h1>Autism Lens</h1>
-      <p className="muted small">v1.1.0 · communication support · watch bezel + button</p>
+      <p className="muted small">v1.2.0 · communication support · watch bezel + button</p>
       <p className="status">
         {listening ? "● Listening" : state.paused ? "○ Paused" : "Ready"}
         {state.thinking ? " · thinking how to help…" : ""}
@@ -76,9 +76,8 @@ export function App(): JSX.Element {
         {state.pace === "fast"
           ? "Fast pace: checks on a 1.3s pause, at most every 11s"
           : `Normal pace: checks every ${state.intervalSec}s`}{" "}
-        · card pages show on the lens for {state.cardShowSec}s each
-        (Fast caps a page at 9s), auto-advancing, then the card
-        auto-hides
+        · the one-page card shows on the lens for {state.cardShowSec}s
+        (Fast caps it at 9s), then auto-hides
       </p>
 
       {!state.hasKey && (
@@ -135,19 +134,17 @@ export function App(): JSX.Element {
         Start/Stop listening and Help now here. The lens only ever
         shows a listening/paused indicator or a card — no transcript is
         shown anywhere, and what was heard is forgotten when you stop.
-        Card pages turn by themselves, then the card disappears;
-        turning your Galaxy Watch bezel turns its pages manually
-        (auto-turning pauses briefly after a bezel turn). Temple taps
+        Each card is one page only — meaning and line to say — then
+        it disappears; the watch bezel has nothing to page. Temple taps
         may not be delivered by Mentra on the G1, so they are not
         relied on; the diagnostic lines below show what arrives.
         (Double tap remains Mentra's screen-off gesture.)
       </p>
       <p className="muted small">
-        Page 1 of each card puts what they may mean and one clear
-        calm line you could say together, so you can act straight
-        away. Deeper pages follow: why (the cues behind the reading),
-        an alternative phrasing, what to avoid or watch for, and a
-        confidence level with a checking question when unsure.
+        Each card is a single page: what they may mean and one clear
+        calm line you could say, so you can act straight away.
+        Confidence shows here on the phone only; when unsure, the
+        line to say is itself a checking question.
         Cards are possibilities, not facts about how someone feels —
         the person themselves is the authority, so check with them.
         Automatic checks stay quiet when the exchange already seems
@@ -161,7 +158,7 @@ export function App(): JSX.Element {
       <p className="muted small">
         Last bezel command: {state.lastBezelCommand
           ? `${state.lastBezelCommand} at ${new Date(state.lastBezelAt ?? 0).toLocaleTimeString("en-GB")} · ${state.bezelCount} received · ${state.bezelNote}`
-          : "none yet — turn the watch bezel while a card is on the lens"}
+          : "none yet — bezel has nothing to page (one-page cards)"}
         {state.hasNotificationPermission
           ? ""
           : " · notifications not allowed yet — allow them for Autism Lens in Mentra/Android settings, or the bezel can't reach it"}
@@ -218,24 +215,6 @@ export function App(): JSX.Element {
                 >
                   Share…
                 </button>
-                {card.id === state.currentCardId && state.pageCount > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={state.page === 0}
-                      onClick={() => mentra.send("prev-page", {})}
-                    >
-                      ‹ Lens page
-                    </button>
-                    <button
-                      type="button"
-                      disabled={state.page >= state.pageCount - 1}
-                      onClick={() => mentra.send("next-page", {})}
-                    >
-                      Lens page ›
-                    </button>
-                  </>
-                )}
               </div>
             </div>
           ))}
@@ -303,7 +282,7 @@ export function App(): JSX.Element {
           Clear the box and save to remove them.
         </p>
         <label>
-          Seconds per card page
+          Seconds card shows on lens
           <select
             value={cardShowInput}
             onChange={(e) => setCardShowInput(Number(e.target.value))}
@@ -320,14 +299,14 @@ export function App(): JSX.Element {
             value={densityInput}
             onChange={(e) => setDensityInput(e.target.value as LensDensity)}
           >
-            <option value="comfortable">Comfortable — ~32 words/page</option>
-            <option value="dense">Dense — ~38 words/page (default)</option>
-            <option value="maximum">Maximum — ~43 words/page</option>
+            <option value="comfortable">Comfortable — wider spacing</option>
+            <option value="dense">Dense — default</option>
+            <option value="maximum">Maximum — most packed</option>
           </select>
         </label>
         <p className="muted small">
-          Card pages fill the glasses' full 5-line display. Denser
-          settings pack more words on each page; the font size itself
+          The card fills the glasses' full 5-line display on one page.
+          Denser settings pack more words per line; the font size itself
           can't be changed on the G1. If lines get cut off on the
           glasses, step down a density and save — a card currently
           showing reflows straight away.

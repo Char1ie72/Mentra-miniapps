@@ -5,12 +5,11 @@
  * people. ONLY while the wearer has explicitly switched listening on
  * (phone Start, or Galaxy Watch button tap), it transcribes the
  * conversation and, on a pause in speech, asks Gemini for one short
- * card: page 1 puts "They may mean:" and "Say:" together, ultra-short,
- * so the useful line lands first; deeper pages follow — "Why:" (the
- * specific cues behind the reading), an alternative exact phrasing,
- * "Avoid/watch:", a checking question and a confidence level. Watch button
+ * card: ONE page only — "They may mean:" and "Say:" together,
+ * ultra-short, fitting the 5-line wall, so the useful line lands
+ * fast with no paging. Confidence is phone-only. Watch button
  * long press (G1_AI) is "Help now" and forces a card; it never starts
- * listening by itself. Bezel turns page the card. The lens shows only
+ * listening by itself. Bezel turns are harmless (single page). The lens shows only
  * a listening/paused indicator or a card — no transcript, no tap
  * instructions. It never listens by default and never resumes alone.
  *
@@ -29,7 +28,7 @@
  * requests on Fast, "thinking" replaces the old card immediately, and
  * a reply is dropped as stale if the conversation moved on while it
  * was being made. Requests time out at 15s and a 429 backs off.
- * Depth sits in the later pages, not in a slower first page.
+ * One page only (Charlie's choice): no Why/Alt/Avoid/Check pages.
  *
  * Privacy: heard words and cards live only in background memory and
  * auto-delete after the retention setting (default 10 minutes, or 2;
@@ -45,7 +44,7 @@
  *
  * Galaxy Watch: the G1 Bezel phone companion posts silent
  * notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP / G1_SCROLL_TOP
- * (bezel paging), G1_TOGGLE (button tap, start/pause — pausing keeps
+ * (bezel, harmless single-page), G1_TOGGLE (button tap, start/pause — pausing keeps
  * the session) and G1_AI (button long press, Help now). This miniapp
  * reads phone notifications only to match those command titles —
  * other notifications are ignored, never stored, never shown, never
@@ -104,9 +103,9 @@ const FAST_MIN_REQUEST_MS = 11_000
 const STALE_CARD_MS = 30_000
 /** New words arriving during a request that mean the topic has moved on. */
 const STALE_NEW_WORDS = 30
-/** Fast pace: a card never sits on the lens longer than this in total
- *  (manual bezel/phone paging restarts the window). */
-const FAST_CARD_MAX_SHOW_MS = 40_000
+/** Fast pace: the single card page never sits on the lens longer
+ *  than this in total. */
+const FAST_CARD_MAX_SHOW_MS = 20_000
 /** Fast pace: per-page cap, whatever the Settings value says. */
 const FAST_PAGE_MAX_SEC = 9
 /** Gemini requests time out here rather than hanging on "thinking". */
@@ -157,16 +156,13 @@ Hard rules:
 - No manipulation: no tricking, pressuring, guilt, forced eye contact or social performance, or talking someone out of a clear no, stop or wish to leave. Respect it.
 - Do not repeat sensitive private details from the transcript. Focus only on communication.
 - Plain British English, short, calm and concrete. The Say line is exact words the wearer could say: one idea, no idiom, sarcasm or vague hint unless the profile says that is fine for this person.
-- When unsure, say so: Medium or Low confidence, plus a checking question the wearer can ask the person directly. The person is the authority on their own meaning.
+- When unsure, say so in CONFIDENCE (Medium or Low) and make SAY itself a checking question the wearer can ask the person directly. The person is the authority on their own meaning.
 
 Reply in EXACTLY this format (plain text, no markdown, no extra lines):
-MEAN: <what they may mean or need, plainly, max 14 words — this and SAY are read first, keep both ultra-short>
-SAY: <one clear calm exact line to say next, max 16 words>
-WHY: <deeper reading, 2 short sentences, max 45 words: the specific cues in the words (literal meaning, processing load, change/predictability, sensory or social load, interest, directness), what need they may point to, and what would confirm or rule it out. Specific to this exchange, no general lecture, no repeating MEAN>
-ALT: <alternative exact phrasing if SAY does not fit or gets no response, max 18 words; different angle, e.g. offer a choice, write it down, or give time>
-AVOID: <what to avoid or watch for right now, max 22 words, naming the specific risk in this exchange>
-CHECK: <checking question to ask them, max 16 words; required if confidence is Medium or Low, otherwise write —>
+MEAN: <what they may mean or need, plainly, max 14 words>
+SAY: <one clear calm exact line to say next, max 16 words; if unsure, this is a checking question>
 CONFIDENCE: High|Medium|Low — <short reason>
+Nothing else. MEAN and SAY together must fit one 5-line glasses page.
 {PROFILE}
 Previous card meanings (do not repeat the same advice unless the situation has changed):
 {PREVIOUS}
@@ -380,29 +376,26 @@ registerMiniapp(async (session) => {
     const card = currentCard()
     if (!card) {
       cardPages = []
-    } else {
-      // Page 1 is the fast page: meaning AND the line to say together,
-      // ultra-short, so the wearer can act without paging. Depth follows:
-      // Why (cues/reasoning), alternative phrasing + avoid/watch, then
-      // checking question + confidence. Each section starts fresh on
-      // the 5-line wall; long sections paginate within themselves.
-      const sections = [
-        `They may mean: ${card.mean}\nSay: ${card.say}`,
-        card.why ? `Why:\n${card.why}` : "",
-        [
-          card.alt ? `Also could say: ${card.alt}` : "",
-          `Avoid/watch:\n${card.avoid}`,
-        ].filter(Boolean).join("\n"),
-        [
-          card.check ? `Check: ${card.check}` : "",
-          `Confidence: ${card.confidence}`,
-        ].filter(Boolean).join("\n"),
-      ].filter(Boolean)
-      cardPages = sections.flatMap((s) =>
-        paginate(s, lensWidth(), LENS_LINES_PER_PAGE),
-      )
+      page = 0
+      return
     }
-    page = Math.min(page, Math.max(cardPages.length - 1, 0))
+    // ONE page only: meaning + line to say, fitted to the 5-line
+    // wall at the current density by trimming words (meaning first)
+    // if a long reply would overflow. No paging, no indicator.
+    let mean = card.mean
+    let say = card.say
+    const render = () => `They may mean: ${mean}\nSay: ${say}`
+    while (wrapText(render(), lensWidth()).length > LENS_LINES_PER_PAGE) {
+      const meanWords = mean.split(/\s+/).filter(Boolean)
+      const sayWords = say.split(/\s+/).filter(Boolean)
+      if (meanWords.length > 4) {
+        mean = meanWords.slice(0, -1).join(" ") + "…"
+      } else if (sayWords.length > 4) {
+        say = sayWords.slice(0, -1).join(" ") + "…"
+      } else break
+    }
+    cardPages = [render()]
+    page = 0
   }
 
   /**
@@ -987,7 +980,7 @@ registerMiniapp(async (session) => {
       ? `\nWhat helps this person (the wearer's own notes — follow these over general assumptions, do not quote them back):\n${personProfile.trim().slice(0, PROFILE_MAX_CHARS)}\n`
       : ""
     const modeBlock = force
-      ? "HELP NOW: the wearer has asked for help with this exchange. Always produce a card, best effort from what was heard — never reply NO_CARD. If unsure, use Low confidence and a checking question."
+      ? "HELP NOW: the wearer has asked for help with this exchange. Always produce a card, best effort from what was heard — never reply NO_CARD. If unsure, use Low confidence and make SAY a checking question."
       : "Automatic check: if the exchange already seems clear and going fine, with no misunderstanding or unmet need evident, reply exactly NO_CARD and nothing else. Do not manufacture a problem."
     const prompt =
       CARD_PROMPT
@@ -1013,7 +1006,7 @@ registerMiniapp(async (session) => {
         },
         body: JSON.stringify({
           contents: [{parts: [{text: prompt}]}],
-          generationConfig: {temperature: 0.2, maxOutputTokens: 350},
+          generationConfig: {temperature: 0.2, maxOutputTokens: 160},
         }),
       })
       // The background JSContext may not support AbortController reliably,
@@ -1080,7 +1073,7 @@ registerMiniapp(async (session) => {
         const card = !text || /^NO_CARD[.!]?$/i.test(text) ? fallbackCard() : parseCard(text)
         lastCheckResult =
           card.confidence.startsWith("Low") && (!text || /^NO_CARD[.!]?$/i.test(text))
-            ? "Help card shown (checking question — not enough clear speech to read)"
+            ? "Help card shown (checking line — not enough clear speech to read)"
             : "Help card shown on lens"
         cards = [card, ...cards]
         currentCardId = card.id
@@ -1121,11 +1114,7 @@ registerMiniapp(async (session) => {
    *  speech was too unclear to read: check with the person directly. */
   function fallbackCard(): InfoCard {
     const mean = "Not clear yet — checking directly is safest."
-    const say = "I want to understand. Could you tell me what would help right now?"
-    const why = "The speech was too unclear to read reliably, so any guess could add pressure or a wrong assumption. Asking directly, one simple choice at a time, lets them say what they need."
-    const alt = "We can pause, or keep going. Which is better for you?"
-    const avoid = "Guessing, several questions at once, or pressing for an answer."
-    const check = "Would a pause help, or shall we keep going?"
+    const say = "I want to understand. What would help right now?"
     const confidence = "Low — not enough clear speech to read"
     return {
       id: nextCardId++,
@@ -1133,12 +1122,8 @@ registerMiniapp(async (session) => {
       title: `They may mean: ${mean}`,
       mean,
       say,
-      why,
-      alt,
-      avoid,
-      check,
       confidence,
-      body: [`Say: ${say}`, `Why: ${why}`, `Also could say: ${alt}`, `Avoid/watch: ${avoid}`, `Check: ${check}`, `Confidence: ${confidence}`].join("\n"),
+      body: `Say: ${say}\nConfidence: ${confidence}`,
     }
   }
 
@@ -1156,48 +1141,32 @@ registerMiniapp(async (session) => {
     }
     let mean = field(["MEAN", "MEANING", "THEY MAY MEAN"])
     let say = field(["SAY"]).replace(/^["\u201c]|["\u201d]$/g, "").trim()
-    let why = field(["WHY", "DETAIL", "BECAUSE"])
-    let alt = field(["ALT", "ALSO COULD SAY", "ALTERNATIVE"]).replace(/^["\u201c]|["\u201d]$/g, "").trim()
-    let avoid = field(["AVOID/WATCH", "AVOID", "WATCH"])
-    let check = field(["CHECK", "ASK"])
     let confidence = field(["CONFIDENCE"])
-    if (/^[\u2014\u2013\-.]$/.test(check) || /^none\.?$/i.test(check)) check = ""
     if (!mean || !say) {
-      // Tolerant fallback: plain lines become meaning, then line to say.
       const plain = cleaned.filter(
-        (l) => !/^(MEAN|MEANING|THEY MAY MEAN|SAY|WHY|DETAIL|BECAUSE|ALT|ALSO COULD SAY|ALTERNATIVE|AVOID|WATCH|CHECK|ASK|CONFIDENCE)\b[^:]*:/i.test(l) && !/^NO_CARD/i.test(l),
+        (l) => !/^(MEAN|MEANING|THEY MAY MEAN|SAY|CONFIDENCE)\b[^:]*:/i.test(l) && !/^NO_CARD/i.test(l),
       )
       if (!mean && plain.length > 0) mean = plain[0]
       if (!say && plain.length > 1) say = plain[1]
     }
     if (!mean) mean = "Not clear yet — checking directly is safest."
-    if (!say) say = "I want to understand. Could you tell me what would help right now?"
-    if (!why) why = "Not enough clear cues to explain further — treat the reading above as a possibility and check it with them."
-    if (!alt) alt = "We can pause, or keep going. Which is better for you?"
-    if (!avoid) avoid = "Guessing or asking several questions at once."
+    if (!say) say = "I want to understand. What would help right now?"
     if (!confidence) confidence = "Low — not stated"
-    // A checking question is required whenever the reading is unsure.
-    if (!check && /^(medium|low)\b/i.test(confidence)) check = "Have I understood that right?"
-    const body = [
-      `Say: ${say}`,
-      why ? `Why: ${why}` : "",
-      alt ? `Also could say: ${alt}` : "",
-      `Avoid/watch: ${avoid}`,
-      check ? `Check: ${check}` : "",
-      `Confidence: ${confidence}`,
-    ].filter(Boolean).join("\n")
+    // Hard word caps so the single lens page always fits.
+    const cap = (s: string, n: number) => {
+      const w = s.split(/\s+/).filter(Boolean)
+      return w.length > n ? w.slice(0, n).join(" ") + "…" : s
+    }
+    mean = cap(mean, 14)
+    say = cap(say, 16)
     return {
       id: nextCardId++,
       at: Date.now(),
       title: `They may mean: ${mean}`,
       mean,
       say,
-      why,
-      alt,
-      avoid,
-      check,
       confidence,
-      body,
+      body: `Say: ${say}\nConfidence: ${confidence}`,
     }
   }
 

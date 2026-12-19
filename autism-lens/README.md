@@ -2,11 +2,10 @@
 
 Mentra miniapp for Even Realities G1 glasses. Communication support
 for a non-autistic wearer talking with autistic people. It listens —
-only when you start it — and shows cards on the lens whose first page
-puts what the other person may mean or need and one clear calm line
-you could say together, for a fast response, with deeper pages after:
-why, an alternative phrasing, what to avoid or watch for, a confidence
-level and a checking question when unsure.
+only when you start it — and shows ONE page on the lens: what the
+other person may mean or need and one clear calm line you could say.
+No paging (Charlie's choice, v1.2.0); confidence is phone-only, and
+when unsure the line to say is itself a checking question.
 
 ## How it works
 
@@ -29,35 +28,14 @@ level and a checking question when unsure.
    Gemini request checks the latest ~90 seconds / ~120 words. If the
    exchange already seems clear, no card is shown. **Help now** forces
    a best-effort card straight away.
-4. Card on the lens (bezel turns pages; pages also auto-advance,
-   default 10s/page, Fast caps a page at 9s, then the card auto-hides).
-   Page 1 is the fast page — meaning and line to say together, no
-   paging needed to act. Depth follows:
+4. Card on the lens — one page only, auto-hides (default 10s,
+   Fast caps at 9s); the bezel has nothing to page:
 
    ```text
    They may mean: A direct answer
    is wanted, not reassurance.
    Say: The plan is: we leave at
-   six. Nothing else changes.   ·1/4
-
-   Why:
-   Brief, repeated wording may
-   point to needing the concrete
-   plan, not comfort. A direct
-   answer settles it; more hints
-   may add load.                ·2/4
-
-   Also could say: We leave at
-   six. I will tell you if that
-   changes.
-   Avoid/watch:
-   Vague hints or several
-   questions at once.           ·3/4
-
-   Check: Have I understood
-   that right?
-   Confidence: Medium — wording
-   was brief.                   ·4/4
+   six. Nothing else changes.
    ```
 
 5. The phone UI shows recent help cards (memory-only, auto-deleting —
@@ -70,7 +48,7 @@ level and a checking question when unsure.
 
 - It never diagnoses, and never claims to know how someone feels.
   Cards say what someone **may** mean or need, take direct words at
-  face value first, and include a checking question when unsure —
+  face value first, and make the line to say a checking question when unsure —
   the person themselves is the authority on their own meaning.
 - No stereotypes: the prompt forbids "autistic people always/never"
   claims and tells Gemini that the person's own words, and your
@@ -115,11 +93,11 @@ https://char1ie72.github.io/Mentra-miniapps/autism-lens/
 
 Allow microphone + notifications, paste your Gemini key in Settings.
 
-Package: `io.github.char1ie72.autism_lens` · v1.1.0.
+Package: `io.github.char1ie72.autism_lens` · v1.2.0.
 No API key is bundled with this app. Icon is the same placeholder
 icon as Wingman/Context Lens (they are identical files).
 
-## Privacy (v1.1.0)
+## Privacy (v1.2.0)
 
 Heard words are never shown or saved. They stay in memory only,
 auto-delete after the Settings retention time (default 10 minutes;

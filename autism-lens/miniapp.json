@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
-  "description": "Communication support for a non-autistic wearer talking with autistic people. Listens only when you start it and shows lens cards whose first page puts what they may mean or need and one clear calm line you could say together for a fast response, with deeper pages after: why, an alternative phrasing, what to avoid or watch for, a confidence level and a checking question when unsure. It never diagnoses and never claims to know how someone feels. Turn your Galaxy Watch bezel to page; watch tap starts/pauses, long press asks for help now. Uses your own free Gemini API key. Heard words and cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
+  "description": "Communication support for a non-autistic wearer talking with autistic people. Listens only when you start it and shows ONE lens page only: what they may mean or need and one clear calm line you could say. No paging. It never diagnoses and never claims to know how someone feels. Watch tap starts/pauses, long press asks for help now. Uses your own free Gemini API key. Heard words and cards are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options).",
   "entry": {
     "background": "background/index.js",
     "ui": "ui/index.html"
@@ -17,7 +17,7 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Optional glasses input if Mentra delivers it; controls are phone- and watch-based (watch button tap = start/pause, long press = Help now, bezel = page).",
+      "description": "Optional glasses input if Mentra delivers it; controls are phone- and watch-based (watch button tap = start/pause, long press = Help now; cards are one page, so the bezel has nothing to page).",
       "level": "OPTIONAL",
       "type": "BUTTON"
     }
@@ -33,12 +33,12 @@
       "type": "MICROPHONE"
     },
     {
-      "description": "Receives Galaxy Watch commands, which the G1 Bezel phone app sends as silent notifications: G1_SCROLL_DOWN / G1_SCROLL_UP bezel page turns, G1_TOGGLE (watch button tap, start/pause) and G1_AI (watch button long press, Help now), so you can start/pause listening, ask for help and page from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "description": "Receives Galaxy Watch commands, which the G1 Bezel phone app sends as silent notifications: G1_TOGGLE (watch button tap, start/pause), G1_AI (watch button long press, Help now) and bezel page turns (harmless \u2014 cards are one page), so you can start/pause listening and ask for help from your watch. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
       "required": true,
       "type": "READ_NOTIFICATIONS"
     }
   ],
   "sdkVersion": "0.3.0",
   "type": "standard",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

@@ -16,30 +16,20 @@ export interface InfoCard {
   at: number
   /** "They may mean: ..." line, shown first on the lens and phone. */
   title: string
-  /** Plain likely meaning or need (lens page 1, with Say). A
+  /** Plain likely meaning or need (the single lens page, with Say). A
    *  possibility, never a claim about what the person feels. */
   mean: string
-  /** One clear, calm, exact line the wearer could say (lens page 1,
-   *  with the meaning, so it can be used without paging). */
+  /** One clear, calm, exact line the wearer could say (single lens page,
+   *  with the meaning — no paging). */
   say: string
-  /** Deeper reading: specific cues and what would confirm/rule out
-   *  the interpretation (lens page 2). */
-  why: string
-  /** Alternative exact phrasing if Say does not fit (lens page 3). */
-  alt: string
-  /** What to avoid, or watch for, right now (lens page 3). */
-  avoid: string
-  /** Checking question to ask the person when unsure (lens page 3).
-   *  Empty when the reading is confident enough not to need one. */
-  check: string
-  /** "High|Medium|Low — short reason" (last lens page). */
+  /** "High|Medium|Low — short reason" (phone only, not on lens). */
   confidence: string
-  /** Say/Why/Alt/Avoid/Check/Confidence lines, pre-formatted for the phone
-   *  history and sharing (the title carries the meaning line). */
+  /** Say + Confidence lines, pre-formatted for the phone history
+   *  and sharing (the title carries the meaning line). */
   body: string
 }
 
-/** How much card text is packed onto each lens page (wrap width). */
+/** How much card text is packed onto the single lens page (wrap width). */
 export type LensDensity = "comfortable" | "dense" | "maximum"
 
 export interface AppState {
@@ -72,10 +62,10 @@ export interface AppState {
    *  (0 = don't keep: heard words cleared after each card, a card
    *  kept only while on the lens). Never persisted. Default 10. */
   transcriptRetentionMin: number
-  /** Seconds each card page stays on the lens before auto-advancing
-   *  to the next page (card auto-hides after the last page). */
+  /** Seconds the single card page stays on the lens before
+   *  auto-hiding back to the listening indicator. */
   cardShowSec: number
-  /** Lens text density for card pages: comfortable (38 chars/line),
+  /** Lens text density for the card page: comfortable (38 chars/line),
    *  dense (46, default) or maximum (52). */
   lensDensity: LensDensity
   /** True while the current card is actually showing on the lens
