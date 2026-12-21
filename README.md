@@ -52,13 +52,6 @@ Listens to a conversation and gives an AI overview at the end. Uses your own Gem
 https://char1ie72.github.io/Mentra-miniapps/conversation-summary/
 ```
 
-### Boris Lens
-Ask a question out loud, brief answer on the lens. Uses your own Gemini key.
-
-```
-https://char1ie72.github.io/Mentra-miniapps/boris-lens/
-```
-
 ### Translator
 Auto-detects the spoken language and shows the English translation on the lens. No key needed.
 
@@ -80,17 +73,6 @@ Tonight's darkness, Moon, cloud forecast and ranked astrophotography targets. No
 https://char1ie72.github.io/Mentra-miniapps/astro/
 ```
 
-### Watch Scroll Test
-Scroll text on the lens with a Galaxy Watch rotating bezel. No key needed.
-
-```
-https://char1ie72.github.io/Mentra-miniapps/watch-scroll/
-```
-
 ## Privacy
 
 Listening apps only listen when you start them. Heard words and cards are kept in memory only and auto-delete after 10 minutes by default. No API keys or secrets are included in this repository.
-
-## Removed
-
-- **Karaoke Lens** — removed 19 December 2026. Delete it in Mentra if you still have it.
