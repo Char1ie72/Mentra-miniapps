@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Aircraft that might pass overhead soon, on your glasses lens: carrier and type, overhead in how many minutes, how close it passes and on which side, altitude and speed. Start/stop on the phone or with a Galaxy Watch button tap, long press refreshes, rotating bezel pages the list. Free adsb.lol feed, no API key. Position (rounded to about a kilometre) is sent to adsb.lol only while running; nothing is saved.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows one aircraft at a time on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Optional glasses input if Mentra delivers it; controls are phone Start/Stop, watch button tap start/stop, watch long press refresh, and bezel paging.",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Overhead Lens",
+  "packageName": "io.github.char1ie72.overhead_lens",
+  "permissions": [
+    {
+      "description": "Phone GPS to work out which aircraft will pass overhead. Your position, rounded to about a kilometre, is sent to api.adsb.lol every 15 seconds only while you have started the app, to fetch nearby aircraft. GPS is off when stopped and nothing is stored.",
+      "required": true,
+      "type": "LOCATION"
+    },
+    {
+      "description": "Receives Galaxy Watch commands, which the G1 Bezel phone app sends as silent notifications titled G1_SCROLL_DOWN / G1_SCROLL_UP / G1_SCROLL_TOP (bezel paging), G1_TOGGLE (watch button tap: start/stop) and G1_AI (watch button long press: refresh now). Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.0.0"
+}
