@@ -18,17 +18,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Pack all miniapps
         run: |
-          for app in watch-scroll context-lens astro conversation-summary translator sat-nav boris-lens karaoke-lens fact-check wingman autism-lens; do
+          for app in watch-scroll context-lens astro conversation-summary translator sat-nav boris-lens karaoke-lens fact-check wingman autism-lens overhead-lens handpan-lens; do
             echo "Packing $app"
             (cd "$app" && base64 -d icon.png.b64 > icon.png && bun install && bun x @mentra/cli@dev pack)
           done
       - name: Assemble site
         run: |
-          for app in watch-scroll context-lens astro conversation-summary translator sat-nav boris-lens karaoke-lens fact-check wingman autism-lens; do
+          for app in watch-scroll context-lens astro conversation-summary translator sat-nav boris-lens karaoke-lens fact-check wingman autism-lens overhead-lens handpan-lens; do
             mkdir -p "_site/$app"
             cp "$app/build/miniapp.json" "$app"/build/*.zip "$app/build/icon.png" "_site/$app/"
           done
-          printf '<!doctype html><title>Mentra miniapps</title><h1>Mentra miniapps</h1><ul><li><a href="watch-scroll/">Watch Scroll Test</a></li><li><a href="context-lens/">Context Lens</a></li><li><a href="astro/">Astro Assistant 2</a></li><li><a href="conversation-summary/">Conversation Summary</a></li><li><a href="translator/">Translator</a></li><li><a href="sat-nav/">Sat Nav</a></li><li><a href="boris-lens/">Boris Lens</a></li><li><a href="fact-check/">Fact Check Lens</a></li><li><a href="wingman/">Wingman</a></li><li><a href="autism-lens/">Autism Lens</a></li></ul>\n' > _site/index.html
+          printf '<!doctype html><title>Mentra miniapps</title><h1>Mentra miniapps</h1><ul><li><a href="watch-scroll/">Watch Scroll Test</a></li><li><a href="context-lens/">Context Lens</a></li><li><a href="astro/">Astro Assistant 2</a></li><li><a href="conversation-summary/">Conversation Summary</a></li><li><a href="translator/">Translator</a></li><li><a href="sat-nav/">Sat Nav</a></li><li><a href="boris-lens/">Boris Lens</a></li><li><a href="karaoke-lens/">Karaoke Lens</a></li><li><a href="fact-check/">Fact Check Lens</a></li><li><a href="wingman/">Wingman</a></li><li><a href="autism-lens/">Autism Lens</a></li><li><a href="overhead-lens/">Overhead Lens</a></li><li><a href="handpan-lens/">Handpan Lens</a></li></ul>\n' > _site/index.html
       - uses: actions/configure-pages@v5
         with:
           enablement: true
