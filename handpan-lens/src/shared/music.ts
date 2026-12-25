@@ -4,8 +4,9 @@
  * Notes are numbered 1–9 as on Charlie's handpan stickers (1–8 around
  * the rim); 9 is the unnumbered centre ding. Every piece below is an
  * original pattern written for this app — no copied tablature.
- * Phrases are space-separated numbers; "|" is a bar line for display
- * in the phone UI and is ignored by the player.
+ * Phrases are space-separated numbers; "|" is a bar line in the
+ * source data and is regrouped for display. v1.1.0 shows the whole
+ * piece on the lens at once — no listening, no calibration.
  */
 
 export type Category = "relaxing" | "modern"
@@ -238,114 +239,71 @@ export function stepPieceIndex(currentId: string, delta: 1 | -1): number {
   return (base + delta + PIECES.length) % PIECES.length
 }
 
-// ---- player state machine ---------------------------------------------------
+// ---- lens paging: whole piece in one go ------------------------------------
 
-export interface PlayerState {
-  /** Index of the next note to play; == notes.length when finished. */
-  position: number
-  /** How many wrong notes were heard in this run. */
-  mistakes: number
-  /** How many full loops completed. */
-  loops: number
-  finished: boolean
-}
-
-export function newPlayer(): PlayerState {
-  return {position: 0, mistakes: 0, loops: 0, finished: false}
-}
-
-export type HeardResult = "advanced" | "wrong" | "finished" | "looped"
+/** Phrase lines shown per lens page (lines 2-4 of the 5-line display). */
+export const PHRASES_PER_PAGE = 3
 
 /**
- * Feed one heard note number into the player. Only the expected note
- * advances; a wrong note is counted and the position holds. At the end
- * the piece either finishes or loops back to the start.
+ * One phrase as a spaced lens line, grouped in fours:
+ * "9  1  3  5 | 3  1  2  9". Wide spacing makes the fixed-font
+ * numbers read large on the G1.
  */
-export function hearNote(
-  player: PlayerState,
-  notes: number[],
-  heard: number,
-  loop: boolean,
-): HeardResult {
-  if (player.finished || notes.length === 0) return "finished"
-  const expected = notes[player.position]
-  if (heard !== expected) {
-    player.mistakes += 1
-    return "wrong"
+export function formatPhraseLine(phrase: string): string {
+  const notes = parsePhrase(phrase)
+  const groups: string[] = []
+  for (let i = 0; i < notes.length; i += 4) {
+    groups.push(notes.slice(i, i + 4).join("  "))
   }
-  player.position += 1
-  if (player.position >= notes.length) {
-    if (loop) {
-      player.position = 0
-      player.loops += 1
-      return "looped"
-    }
-    player.finished = true
-    return "finished"
+  return groups.join(" | ")
+}
+
+/** All formatted phrase lines of a piece, in order. */
+export function pieceLines(piece: Piece): string[] {
+  return piece.phrases.map(formatPhraseLine)
+}
+
+/** Phrase lines chunked into lens pages. Short pieces = one page. */
+export function piecePages(piece: Piece): string[][] {
+  const lines = pieceLines(piece)
+  const pages: string[][] = []
+  for (let i = 0; i < lines.length; i += PHRASES_PER_PAGE) {
+    pages.push(lines.slice(i, i + PHRASES_PER_PAGE))
   }
-  return "advanced"
+  return pages.length ? pages : [[]]
 }
 
-/** Manual advance (phone Next button / watch tap in manual mode). */
-export function manualAdvance(
-  player: PlayerState,
-  notes: number[],
-  loop: boolean,
-): HeardResult {
-  if (player.finished || notes.length === 0) return "finished"
-  return hearNote(player, notes, notes[player.position], loop)
+export function pageCount(piece: Piece): number {
+  return piecePages(piece).length
 }
 
-/** Step back one note (phone Back button). */
-export function stepBack(player: PlayerState): void {
-  if (player.finished) {
-    player.finished = false
-    player.position = Math.max(0, player.position - 1)
-    return
-  }
-  player.position = Math.max(0, player.position - 1)
+/** Clamp a page index into range for a piece. */
+export function clampPage(piece: Piece, page: number): number {
+  return Math.min(Math.max(0, page), pageCount(piece) - 1)
 }
 
-// ---- lens rendering -----------------------------------------------------------
-
-function noteLabel(note: number, centreLabel: string): string {
-  return note === 9 ? `9 (${centreLabel})` : String(note)
-}
-
-export interface LensView {
-  title: string
-  notes: number[]
-  position: number
-  finished: boolean
-  statusLine: string
-  centreLabel: string
+const CATEGORY_LABEL: Record<Category, string> = {
+  relaxing: "Relaxing",
+  modern: "Modern",
 }
 
 /**
- * The 5-line lens page, transcript-style: title + progress, the notes
- * just played, the big current note, what's coming, and a status line.
+ * The 5-line lens page: title line, up to three phrase lines with the
+ * whole sequence visible, and a footer with page + piece position.
+ * Blank lines pad short pieces so the footer stays on line 5.
  */
-export function lensLines(view: LensView): string[] {
-  const total = view.notes.length
-  const shown = Math.min(view.position + 1, total)
-  const lines: string[] = [`${view.title}  ${shown}/${total}`]
-
-  const before = view.notes.slice(Math.max(0, view.position - 6), view.position)
-  lines.push(before.length ? `… ${before.join(" ")}` : "— start —")
-
-  if (view.finished) {
-    lines.push("♪ Finished ♪")
-    lines.push("Well played")
-  } else {
-    const current = view.notes[view.position]
-    const next = view.notes.slice(view.position + 1, view.position + 4)
-    lines.push(
-      `▶ ${noteLabel(current, view.centreLabel)} ◀` +
-        (next.length ? `   next ${next.join(" ")}` : "   last note"),
-    )
-    const upcoming = view.notes.slice(view.position + 1, view.position + 13)
-    lines.push(upcoming.length ? upcoming.join(" ") : "· · ·")
+export function lensLines(piece: Piece, page: number): string[] {
+  const pages = piecePages(piece)
+  const current = clampPage(piece, page)
+  const pieceNumber = PIECES.findIndex((p) => p.id === piece.id) + 1
+  const lines: string[] = [
+    `${piece.title} · ${CATEGORY_LABEL[piece.category]} · ${piece.difficulty}`,
+  ]
+  for (let i = 0; i < PHRASES_PER_PAGE; i++) {
+    lines.push(pages[current][i] ?? "")
   }
-  lines.push(view.statusLine)
+  lines.push(
+    `Page ${current + 1}/${pages.length} · Piece ${pieceNumber}/${PIECES.length} · 9 = centre ding`,
+  )
   return lines.slice(0, 5)
 }

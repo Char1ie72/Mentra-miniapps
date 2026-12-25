@@ -216,70 +216,23 @@ input.inline {
   padding: 0;
 }
 
-.tabline {
-  font-size: 1.6rem;
-  line-height: 1.5;
-  margin: 10px 0 4px;
-  word-break: break-word;
-}
-
-.tabnote {
-  display: inline-block;
-  min-width: 1.4em;
-  text-align: center;
-  margin: 2px;
-  padding: 2px 4px;
-  border-radius: 8px;
-  background: #1a1a1a;
-}
-
-.tabnote.done {
-  opacity: 0.4;
-}
-
-.tabnote.current {
-  background: #4a9eff;
-  color: white;
-  font-weight: 800;
-  outline: 2px solid #bcd9ff;
-}
-
-.tabtext {
-  font-family: ui-monospace, monospace;
-  opacity: 0.85;
-  word-break: break-word;
-}
-
-.notegrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-  margin: 12px 0;
-}
-
-.notecell {
+.tabblock {
   background: #141414;
   border: 1px solid #2c2c2c;
   border-radius: 12px;
-  padding: 10px;
+  padding: 10px 14px;
+  margin: 10px 0;
 }
 
-.notecell.current {
-  border-color: #4a9eff;
+.tabphrase {
+  font-family: ui-monospace, monospace;
+  font-size: 1.35rem;
+  letter-spacing: 0.04em;
+  margin: 6px 0;
+  white-space: nowrap;
+  overflow-x: auto;
 }
 
-.notecell p {
-  margin: 4px 0;
-}
-
-.notecell button {
-  width: 100%;
-  margin: 4px 0;
-  padding: 8px;
-  font-size: 0.9rem;
-}
-
-.notecell input {
-  padding: 8px;
-  margin: 4px 0;
+.tabblock.small .tabphrase {
+  font-size: 1rem;
 }
