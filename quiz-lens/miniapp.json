@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/@mentra/miniapp-cli/schema/miniapp.schema.json",
+  "description": "Fast quiz answers on your glasses lens. Listens only when you start it (phone or watch tap) to quiz questions face to face or on TV, spots a complete question early, shows Thinking straight away, then the answer with a short question echo. Long-press the watch button for Answer now. Uses your own free Gemini API key. Nothing saved: heard words, questions and answers are memory-only and auto-delete after 10 minutes by default (2 minutes or don't-keep options) and clear on Stop.",
+  "entry": {
+    "background": "background/index.js",
+    "ui": "ui/index.html"
+  },
+  "hardwareRequirements": [
+    {
+      "description": "Shows the answer on the lens.",
+      "level": "REQUIRED",
+      "type": "DISPLAY"
+    },
+    {
+      "description": "Hears quiz questions through the glasses microphone, only while you have listening switched on.",
+      "level": "REQUIRED",
+      "type": "MICROPHONE"
+    },
+    {
+      "description": "Optional glasses input if Mentra delivers it; controls are phone- and watch-based (watch tap = start/pause, long press = Answer now, bezel pages a long answer).",
+      "level": "OPTIONAL",
+      "type": "BUTTON"
+    }
+  ],
+  "icon": "icon.png",
+  "minHostVersion": "1.42.0",
+  "name": "Quiz Lens",
+  "packageName": "io.github.char1ie72.quiz_lens",
+  "permissions": [
+    {
+      "description": "Transcribes speech while listening is on, so quiz questions can be spotted and answered. Heard words are kept only in memory, auto-delete on the retention setting, and are cleared when you stop.",
+      "required": true,
+      "type": "MICROPHONE"
+    },
+    {
+      "description": "Receives Galaxy Watch commands, which the G1 Bezel phone app sends as silent notifications: G1_TOGGLE (watch tap, start/pause), G1_AI (watch long press, Answer now) and bezel page turns. Only those command titles are acted on; other notifications are ignored and never stored or sent anywhere.",
+      "required": true,
+      "type": "READ_NOTIFICATIONS"
+    }
+  ],
+  "sdkVersion": "0.3.0",
+  "type": "standard",
+  "version": "1.0.0"
+}
